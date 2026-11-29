@@ -334,7 +334,40 @@ struct ConsoleView: View {
                     .padding(.trailing, safeArea.trailing + Layout.padding)
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            // 与右上角按钮同一个开关：单击画面一起隐藏，摇杆消失时会自行松开云台。
+            if fullScreenControlsVisible {
+                fullScreenControls(landscape: size.width > size.height)
+                    .padding(.leading, safeArea.leading + Layout.padding)
+                    .padding(.trailing, safeArea.trailing + Layout.padding)
+                    .padding(.bottom, safeArea.bottom + Layout.padding)
+            }
+        }
         .ignoresSafeArea()
+    }
+
+    /// 全屏时浮在画面底部的云台摇杆、回中 / 翻转按钮和变焦条：横屏并排，竖屏云台一组在上、变焦条在下。
+    private func fullScreenControls(landscape: Bool) -> some View {
+        let showsGimbal = camera.cameraProfile?.gimbalChoices.isEmpty != true
+        let layout = landscape ? AnyLayout(HStackLayout(alignment: .bottom, spacing: Layout.spacing))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: Layout.spacing))
+        return layout {
+            if showsGimbal {
+                HStack(spacing: Layout.spacing) {
+                    joystick
+                    // 两颗按钮竖排，间距 8 时总高正好等于摇杆，上下沿对齐。
+                    VStack(spacing: 8) {
+                        gimbalAimButton("console.gimbal.center", icon: "scope", recenter: true)
+                        gimbalAimButton("console.gimbal.flip", icon: "arrow.left.arrow.right", recenter: false)
+                    }
+                }
+            }
+            if let limits = camera.zoomLimits, limits.offersChoice {
+                ConsoleZoomControls(camera: camera, limits: limits)
+                    .frame(maxWidth: Layout.maximumDockWidth)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// 预览面板：在分到的区域内取最大 4:3，外框比例不随剩余高度拉伸；画面按当前画幅在黑底上 letterbox / pillarbox。
