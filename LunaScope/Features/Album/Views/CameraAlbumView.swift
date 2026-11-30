@@ -31,7 +31,9 @@ struct CameraAlbumView: View {
     }
 
     private var floatingSize: CGFloat { verticalSizeClass == .compact ? 44 : 52 }
-    private var showsFloatingControls: Bool { model.isSelecting || model.deleting || model.notice != nil }
+    private var showsFloatingControls: Bool {
+        model.isSelecting || model.deleting || model.transferring || model.notice != nil
+    }
     private var gridInset: CGFloat {
         guard showsFloatingControls else { return 16 }
         return floatingSize + (verticalSizeClass == .compact ? 38 : 34)
@@ -87,8 +89,23 @@ struct CameraAlbumView: View {
                                 .glassEffect(.regular, in: .capsule)
                                 .accessibilityIdentifier("album.deleting.media")
                         }
+                        if model.transferring {
+                            Text(model.transferProgressText)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.center)
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .glassEffect(.regular, in: .capsule)
+                                .accessibilityIdentifier("album.saving.media")
+                        }
                         if let notice = model.notice { feedback(notice) }
-                        if model.isSelecting || model.deleting { deleteButton }
+                        if model.isSelecting || model.deleting || model.transferring {
+                            HStack(spacing: 16) {
+                                saveButton
+                                deleteButton
+                            }
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.bottom, 18)
@@ -107,7 +124,7 @@ struct CameraAlbumView: View {
             }
             .pickerStyle(.segmented)
             .frame(maxWidth: 174)
-            .disabled(model.deleting || (model.loading && !model.hasSnapshot) || !model.opened || !model.sdAvailable)
+            .disabled(model.deleting || model.transferring || (model.loading && !model.hasSnapshot) || !model.opened || !model.sdAvailable)
             .accessibilityIdentifier("album.storage")
 
             Spacer(minLength: 0)
@@ -129,12 +146,12 @@ struct CameraAlbumView: View {
                     Button(model.isAllSelected ? "album.deselectAll" : "album.selectAll") {
                         model.toggleGroup(model.selectableIdentifiers)
                     }
-                    .disabled(model.selectableIdentifiers.isEmpty || model.deleting)
+                    .disabled(model.selectableIdentifiers.isEmpty || model.deleting || model.transferring)
                     .accessibilityIdentifier("album.selectAll")
                 }
 
                 Button(model.isSelecting ? "album.cancelSelection" : "album.select", action: model.toggleSelectionMode)
-                    .disabled(model.deleting || (!model.isSelecting && model.selectableIdentifiers.isEmpty))
+                    .disabled(model.deleting || model.transferring || (!model.isSelecting && model.selectableIdentifiers.isEmpty))
                     .accessibilityIdentifier("album.selection.mode")
             }
             .buttonStyle(.plain)
@@ -161,7 +178,7 @@ struct CameraAlbumView: View {
                 sections: model.sections,
                 selected: model.selection,
                 selectionMode: model.isSelecting,
-                isInteractionLocked: model.deleting || preview != nil,
+                isInteractionLocked: model.deleting || model.transferring || preview != nil,
                 dataVersion: model.dataVersion,
                 gridColumnCount: min(max(columnCount, 3), 8),
                 bottomContentInset: gridInset,
@@ -197,6 +214,26 @@ struct CameraAlbumView: View {
         }
     }
 
+    private var saveButton: some View {
+        Button(action: model.transferSelected) {
+            Group {
+                if model.transferring {
+                    ProgressView()
+                        .accessibilityLabel(Text(model.transferProgressText))
+                } else {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(verticalSizeClass == .compact ? .body.weight(.semibold) : .title2.weight(.semibold))
+                }
+            }
+            .frame(width: floatingSize, height: floatingSize)
+            .glassEffect(.regular.interactive(), in: .circle)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.transferring || model.deleting || model.selection.isEmpty || !model.opened)
+        .accessibilityLabel(Text("album.save"))
+        .accessibilityIdentifier("album.save")
+    }
+
     private var deleteButton: some View {
         Button {
             confirmsDelete = true
@@ -215,7 +252,7 @@ struct CameraAlbumView: View {
             .glassEffect(.regular.tint(.red).interactive(), in: .circle)
         }
         .buttonStyle(.plain)
-        .disabled(model.deleting || model.selection.isEmpty || !model.opened)
+        .disabled(model.deleting || model.transferring || model.selection.isEmpty || !model.opened)
         .accessibilityLabel(Text("album.delete"))
         .accessibilityIdentifier("album.delete")
     }

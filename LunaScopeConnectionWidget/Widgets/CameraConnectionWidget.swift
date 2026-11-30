@@ -31,6 +31,7 @@ struct CameraConnectionWidget: Widget {
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                             .multilineTextAlignment(.center)
+                        transferBar(context)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 2)
@@ -61,6 +62,7 @@ struct CameraConnectionWidget: Widget {
                         .foregroundStyle(.white.opacity(0.82))
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
+                    transferBar(context)
                 }
                 Spacer(minLength: 8)
                 statusGlyph(context, size: 22)
@@ -109,20 +111,46 @@ struct CameraConnectionWidget: Widget {
             .symbolEffect(.pulse, isActive: pulses(context))
     }
 
-    /// 链路仍在时（含后台 / 探活）显示已连接；仅真正连上过程与重连显示连接中。
+    /// 链路仍在时（含后台 / 探活）显示已连接；传输中改为保存进度。
     private func title(_ context: ActivityViewContext<CameraConnectionActivity>) -> Text {
+        if let progress = savingProgress(context) {
+            if let name = progress.name, !name.isEmpty {
+                return Text("activity.camera.savingItem \(name) \(String(progress.completed)) \(String(progress.total))")
+            }
+            return Text("activity.camera.saving \(String(progress.completed)) \(String(progress.total))")
+        }
         switch context.state.status {
-        case .connecting, .reconnecting: Text("activity.camera.connecting")
-        case .connected, .background, .verifying: Text("activity.camera.connected")
-        case .recording: Text("activity.camera.recording")
+        case .connecting, .reconnecting: return Text("activity.camera.connecting")
+        case .connected, .background, .verifying: return Text("activity.camera.connected")
+        case .recording: return Text("activity.camera.recording")
         case .continuous:
             if let seconds = context.state.intervalSeconds {
-                Text("activity.camera.continuousInterval \(intervalText(seconds))")
-            } else {
-                Text("activity.camera.continuous")
+                return Text("activity.camera.continuousInterval \(intervalText(seconds))")
             }
-        case .disconnected: Text("activity.camera.disconnected")
+            return Text("activity.camera.continuous")
+        case .disconnected: return Text("activity.camera.disconnected")
         }
+    }
+
+    /// 传输进度条。断线、录像和连拍时让路给那些状态。
+    @ViewBuilder
+    private func transferBar(_ context: ActivityViewContext<CameraConnectionActivity>) -> some View {
+        if let progress = savingProgress(context), progress.total > 0 {
+            ProgressView(value: Double(progress.completed), total: Double(progress.total))
+                .tint(accent)
+        }
+    }
+
+    private func savingProgress(
+        _ context: ActivityViewContext<CameraConnectionActivity>
+    ) -> (completed: Int, total: Int, name: String?)? {
+        switch context.state.status {
+        case .disconnected, .recording, .continuous: return nil
+        default: break
+        }
+        guard let completed = context.state.transferCompleted,
+              let total = context.state.transferTotal, total > 0 else { return nil }
+        return (completed, total, context.state.transferName)
     }
 
     /// 与控制台间隔文案一致：整分钟、整秒，或带小数的秒。
@@ -141,7 +169,8 @@ struct CameraConnectionWidget: Widget {
         switch context.state.status {
         case .recording: "record.circle"
         case .continuous: "timer"
-        case .connected, .background, .verifying: "link"
+        case .connected, .background, .verifying:
+            savingProgress(context) == nil ? "link" : "square.and.arrow.down"
         case .disconnected: "exclamationmark.circle"
         default: "arrow.clockwise"
         }
@@ -159,6 +188,7 @@ struct CameraConnectionWidget: Widget {
     private func pulses(_ context: ActivityViewContext<CameraConnectionActivity>) -> Bool {
         switch context.state.status {
         case .recording, .continuous, .connecting, .reconnecting: true
+        case .connected, .background, .verifying: savingProgress(context) != nil
         default: false
         }
     }

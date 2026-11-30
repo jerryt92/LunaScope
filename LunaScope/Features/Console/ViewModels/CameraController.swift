@@ -189,6 +189,13 @@ final class CameraController {
     @ObservationIgnored private var queuedShutterPresses = 0
     private(set) var deletingMedia = false
     private(set) var photoAddDenied = false
+    /// 正在把相机相册写入系统照片。每个文件单独计一项，name 是当前文件名。
+    private(set) var transferringMedia = false
+    private(set) var transferCompleted = 0
+    private(set) var transferTotal = 0
+    private(set) var transferName: String?
+    /// 进度变化时立刻刷新实时活动，不依赖 SwiftUI 在后台重绘。
+    @ObservationIgnored var onActivityRelevantChange: (@MainActor () -> Void)?
     /// App 侧连续拍摄：底层仍用单张照片模式。
     private(set) var continuousPhoto = false
     private(set) var continuousShooting = false
@@ -1218,30 +1225,57 @@ final class CameraController {
     }
 
     /// 照片格式在 JPG 与 JPG+RAW 间切换，以相机回读确认。
+    /// RAW 与实况冲突：打开 RAW 时先关掉实况。
     func setPhotoRAW(_ enabled: Bool) {
         guard canEditShootingSettings, shootingMode == .photo, cameraProfile?.rawPhoto == true,
               let current = parameters?.rawCapture, current != enabled else { return }
         var changes = ConsoleParameters(mode: .photo)
         changes.rawCapture = enabled
+        let disableLive = enabled && parameters?.livePhoto == true
+        if disableLive {
+            changes.livePhoto = false
+            showNotice(String(localized: "console.livePhoto.turnedOffForRAW"))
+        }
         enqueueParameters(changes, title: String(localized: "console.error.raw"),
                           coalesceKey: "raw") { commands, isCurrent in
-            try await commands.write(ConsoleCaptureFormats.rawRequest(enabled), in: .photo, options: [25],
-                                     isCurrent: isCurrent) {
+            var current = try await commands.read(.photo)
+            if disableLive {
+                if current.livePhoto == nil { current.livePhoto = try? await commands.readLivePhoto() }
+                if current.livePhoto == true {
+                    let updated = try await commands.writeLivePhoto(false, isCurrent: isCurrent)
+                    current.livePhoto = updated.livePhoto ?? false
+                }
+            }
+            let updated = try await commands.write(ConsoleCaptureFormats.rawRequest(enabled), in: .photo, options: [25],
+                                                   isCurrent: isCurrent) {
                 ($0.rawCapture ?? false) == enabled
             }
+            current.rawCapture = updated.rawCapture ?? enabled
+            if disableLive { current.livePhoto = false }
+            return current
         }
     }
 
-    /// 实况照片使用标准清晰度；超清下开启时先切到同比例标准规格，并给出轻提示。
+    /// 实况照片使用标准清晰度，且不能与 RAW 同时开启。
+    /// 超清下开启时先切到同比例标准规格；RAW 开启时先关 RAW。
     func setLivePhoto(_ enabled: Bool) {
         guard canEditShootingSettings, shootingMode == .photo, !continuousShooting, let cameraProfile,
               !cameraProfile.livePhotoFormatIDs.isEmpty, parameters?.livePhoto != enabled else { return }
         var changes = ConsoleParameters(mode: .photo)
         changes.livePhoto = enabled
-        if enabled, !cameraProfile.allowsLivePhoto(format: parameters?.format) {
+        let switchFormat = enabled && !cameraProfile.allowsLivePhoto(format: parameters?.format)
+        if switchFormat {
             guard let standard = standardPhotoFormat(matching: parameters?.format, in: cameraProfile) else { return }
             changes.format = standard.id
+        }
+        let disableRAW = enabled && parameters?.rawCapture == true
+        if disableRAW { changes.rawCapture = false }
+        if switchFormat && disableRAW {
+            showNotice(String(localized: "console.livePhoto.switchToStandardAndTurnOffRAW"))
+        } else if switchFormat {
             showNotice(String(localized: "console.livePhoto.switchToStandard"))
+        } else if disableRAW {
+            showNotice(String(localized: "console.raw.turnedOffForLivePhoto"))
         }
         enqueueParameters(changes, title: String(localized: "console.error.livePhoto"),
                           coalesceKey: "livePhoto") { commands, isCurrent in
@@ -1251,9 +1285,18 @@ final class CameraController {
                 current = try await commands.write(request, in: .photo, options: [40],
                                                    isCurrent: isCurrent) { $0.format == format }
             }
-            if current.livePhoto != enabled {
-                current = try await commands.writeLivePhoto(enabled, isCurrent: isCurrent)
+            if disableRAW, current.rawCapture != false {
+                let updated = try await commands.write(ConsoleCaptureFormats.rawRequest(false), in: .photo,
+                                                       options: [25], isCurrent: isCurrent) {
+                    ($0.rawCapture ?? false) == false
+                }
+                current.rawCapture = updated.rawCapture ?? false
             }
+            if current.livePhoto != enabled {
+                let updated = try await commands.writeLivePhoto(enabled, isCurrent: isCurrent)
+                current.livePhoto = updated.livePhoto
+            }
+            if disableRAW { current.rawCapture = false }
             return current
         }
     }
@@ -2423,6 +2466,24 @@ final class CameraController {
     /// 相册删除占用命令提示，文案是「正在删除媒体」。
     func setDeletingMedia(_ active: Bool) {
         deletingMedia = active
+    }
+
+    /// 更新相册传输进度。total 为 0 表示本次传输结束。name 是当前正在保存的文件。
+    func setTransferProgress(completed: Int, total: Int, name: String? = nil) {
+        let active = total > 0
+        let nextName = active ? name : nil
+        guard transferringMedia != active || transferCompleted != completed
+            || transferTotal != total || transferName != nextName else { return }
+        transferringMedia = active
+        transferCompleted = completed
+        transferTotal = total
+        transferName = nextName
+        onActivityRelevantChange?()
+    }
+
+    /// 结束相册传输并刷新实时活动。
+    func clearTransferProgress() {
+        setTransferProgress(completed: 0, total: 0, name: nil)
     }
 
     /// `reportsError` 为假时只记日志，不弹失败提示，也不因此结束调用方的循环。

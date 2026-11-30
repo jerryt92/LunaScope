@@ -6,8 +6,14 @@ import Photos
 protocol PhotoLibraryAccess {
     /// 确认照片图库允许添加媒体。
     func requestAddAccess() async -> Bool
-    /// 把已校验的媒体文件存入照片图库。权限允许时归入指定相册。
-    func add(fileAt url: URL, toAlbumNamed name: String) async throws
+    /// 把一个媒体文件存成独立的照片或视频。DNG 也单独成一项。
+    func add(fileAt url: URL, filename: String, toAlbumNamed name: String) async throws
+    /// 把静帧和配对视频存成一张实况照片。
+    func addLivePhoto(
+        stillAt stillURL: URL, stillFilename: String,
+        videoAt videoURL: URL, videoFilename: String,
+        toAlbumNamed name: String
+    ) async throws
 }
 
 enum ConsolePhotoSaverError: LocalizedError {
@@ -23,8 +29,8 @@ enum ConsolePhotoSaverError: LocalizedError {
 }
 
 /// 从相机按地址下载原片并写入系统照片 App。
-/// 支持 JPEG、DNG（16-bit RAW）与 MP4：先流式落盘，校验响应与魔数后再导入，
-/// 相机地址之外或损坏的文件一律拒绝。
+/// 支持 JPEG、DNG（16-bit RAW）、实况照片与 MP4：先流式落盘，校验响应与魔数后再导入。
+/// JPEG 与 DNG 各存一项；实况照片封装成系统实况。相机地址之外或损坏的文件一律拒绝。
 @MainActor
 final class ConsolePhotoSaver {
     static let albumName = "LunaScope"
@@ -38,14 +44,39 @@ final class ConsolePhotoSaver {
         downloader = CameraMediaDownload(download: download)
     }
 
-    /// 下载并保存一个相机文件。拒绝非相机地址、非受支持扩展名与内容不符的文件。
-    func save(uri: String, host: String) async throws {
+    /// 下载并保存一个相机文件。DNG 单独成一项；实况照片封装后再导入。
+    /// 拒绝非相机地址、非受支持扩展名与内容不符的文件。
+    func save(uri: String, host: String, livePhoto: Bool = false) async throws {
         let file = try await downloader.file(uri: uri, host: host)
         try Task.checkCancellation()
         guard await library.requestAddAccess() else { throw ConsolePhotoSaverError.accessDenied }
         try Task.checkCancellation()
+        let filename = (uri as NSString).lastPathComponent
+        // 临时文件要留到导入返回，否则 Photos 读到一半文件就被删掉。
+        // 相册认的是文件路径上的名字，所以先改成相机原名再导入。
+        let packaged = try await packagedLivePhoto(file, livePhoto: livePhoto)
+        if let packaged {
+            let stem = (filename as NSString).deletingPathExtension
+            let videoFilename = stem.isEmpty ? "Live.mov" : "\(stem).mov"
+            let still = try packaged.still.named(filename)
+            let video = try packaged.video.named(videoFilename)
+            do {
+                try await library.addLivePhoto(
+                    stillAt: still.url, stillFilename: still.url.lastPathComponent,
+                    videoAt: video.url, videoFilename: video.url.lastPathComponent,
+                    toAlbumNamed: Self.albumName)
+                return
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch ConsolePhotoSaverError.accessDenied {
+                throw ConsolePhotoSaverError.accessDenied
+            } catch {
+                AppLog.error(error, context: "album.save.live")
+            }
+        }
+        let named = try file.named(filename)
         do {
-            try await library.add(fileAt: file.url, toAlbumNamed: Self.albumName)
+            try await library.add(fileAt: named.url, filename: named.url.lastPathComponent, toAlbumNamed: Self.albumName)
         } catch is CancellationError {
             throw CancellationError()
         } catch ConsolePhotoSaverError.accessDenied {
@@ -55,15 +86,59 @@ final class ConsolePhotoSaver {
             throw ConsolePhotoSaverError.albumFailed
         }
     }
+
+    /// 实况封装失败时返回 nil，调用方改存静帧。取消仍然往外抛。
+    private func packagedLivePhoto(_ file: CameraMediaFile, livePhoto: Bool) async throws -> CameraAlbumLivePhotoFiles? {
+        guard livePhoto else { return nil }
+        do {
+            return try await CameraAlbumLivePhotoPackage.make(from: file)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            AppLog.error(error, context: "album.save.live")
+            return nil
+        }
+    }
 }
 
 /// Owns a validated download for the lifetime of its decoder, player, or Photos import.
 nonisolated final class CameraMediaFile: Sendable {
     let url: URL
+    /// 为原名单独建的目录，文件删掉后一并清掉。
+    private let removingDirectory: URL?
 
-    init(url: URL) { self.url = url }
+    init(url: URL, removingDirectory: URL? = nil) {
+        self.url = url
+        self.removingDirectory = removingDirectory
+    }
 
-    deinit { try? FileManager.default.removeItem(at: url) }
+    /// 移到以相机原名命名的临时文件。系统相册用路径里的文件名，不用随机名。
+    func named(_ filename: String) throws -> CameraMediaFile {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LunaScope-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent(Self.sanitizedFilename(filename))
+        do {
+            try FileManager.default.moveItem(at: url, to: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+        return CameraMediaFile(url: destination, removingDirectory: directory)
+    }
+
+    private static func sanitizedFilename(_ filename: String) -> String {
+        let base = (filename as NSString).lastPathComponent
+        if base.isEmpty || base == "." || base == ".." { return "photo" }
+        return base
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: url)
+        if let removingDirectory {
+            try? FileManager.default.removeItem(at: removingDirectory)
+        }
+    }
 }
 
 @MainActor
@@ -138,12 +213,27 @@ struct SystemPhotoLibrary: PhotoLibraryAccess {
         return Self.canAddMedia(with: status)
     }
 
-    func add(fileAt url: URL, toAlbumNamed name: String) async throws {
+    func add(fileAt url: URL, filename: String, toAlbumNamed name: String) async throws {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard Self.canAddMedia(with: status) else {
             throw ConsolePhotoSaverError.accessDenied
         }
-        try await Self.commitImport(fileAt: url, albumName: status == .authorized ? name : nil)
+        try await Self.commitImport(fileAt: url, filename: filename, albumName: status == .authorized ? name : nil)
+    }
+
+    func addLivePhoto(
+        stillAt stillURL: URL, stillFilename: String,
+        videoAt videoURL: URL, videoFilename: String,
+        toAlbumNamed name: String
+    ) async throws {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard Self.canAddMedia(with: status) else {
+            throw ConsolePhotoSaverError.accessDenied
+        }
+        try await Self.commitLivePhoto(
+            stillAt: stillURL, stillFilename: stillFilename,
+            videoAt: videoURL, videoFilename: videoFilename,
+            albumName: status == .authorized ? name : nil)
     }
 
     private static func canAddMedia(with status: PHAuthorizationStatus) -> Bool {
@@ -151,20 +241,48 @@ struct SystemPhotoLibrary: PhotoLibraryAccess {
     }
 
     // PhotoKit 在自己的队列执行变更闭包，闭包须在无主执行器隔离的作用域内创建。
-    private nonisolated static func commitImport(fileAt url: URL, albumName: String?) async throws {
+    /// JPEG、DNG、视频各自成为图库里的一项。
+    private nonisolated static func commitImport(fileAt url: URL, filename: String, albumName: String?) async throws {
         let album = albumName.flatMap { existingAlbum(named: $0) }
         let resource: PHAssetResourceType = url.pathExtension.lowercased() == "mp4" ? .video : .photo
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()
-            request.addResource(with: resource, fileURL: url, options: nil)
+            let options = PHAssetResourceCreationOptions()
+            options.originalFilename = filename
+            request.addResource(with: resource, fileURL: url, options: options)
+            place(request, in: albumName, existing: album)
+        }
+    }
 
-            guard let albumName, let placeholder = request.placeholderForCreatedAsset else { return }
-            if let album {
-                PHAssetCollectionChangeRequest(for: album)?.addAssets([placeholder] as NSArray)
-            } else {
-                PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: albumName)
-                    .addAssets([placeholder] as NSArray)
-            }
+    /// 静帧加配对视频，系统相册按一张实况照片导入。
+    private nonisolated static func commitLivePhoto(
+        stillAt stillURL: URL, stillFilename: String,
+        videoAt videoURL: URL, videoFilename: String,
+        albumName: String?
+    ) async throws {
+        let album = albumName.flatMap { existingAlbum(named: $0) }
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            let stillOptions = PHAssetResourceCreationOptions()
+            stillOptions.originalFilename = stillFilename
+            request.addResource(with: .photo, fileURL: stillURL, options: stillOptions)
+            let videoOptions = PHAssetResourceCreationOptions()
+            videoOptions.originalFilename = videoFilename
+            request.addResource(with: .pairedVideo, fileURL: videoURL, options: videoOptions)
+            place(request, in: albumName, existing: album)
+        }
+    }
+
+    /// 把新建的照片放进 LunaScope 相册；还没有这个相册时创建。
+    private nonisolated static func place(
+        _ request: PHAssetCreationRequest, in albumName: String?, existing album: PHAssetCollection?
+    ) {
+        guard let albumName, let placeholder = request.placeholderForCreatedAsset else { return }
+        if let album {
+            PHAssetCollectionChangeRequest(for: album)?.addAssets([placeholder] as NSArray)
+        } else {
+            PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: albumName)
+                .addAssets([placeholder] as NSArray)
         }
     }
 

@@ -61,8 +61,10 @@ struct ConsoleCameraCommands {
         try await waitUntilIdle(isCurrent: isCurrent)
         try validate(mode)
 
-        // 规格前先关实况，避免不支持实况的目标规格被拒。
-        if mode == .photo, let format = saved.format, !profile.allowsLivePhoto(format: format) {
+        // 超清规格和 RAW 都不支持实况，先关掉再写，避免相机拒绝。
+        let formatBlocksLive = mode == .photo && saved.format.map { !profile.allowsLivePhoto(format: $0) } == true
+        let rawBlocksLive = mode == .photo && saved.rawCapture == true && !profile.livePhotoFormatIDs.isEmpty
+        if formatBlocksLive || rawBlocksLive {
             try await push(ConsoleLivePhoto.request(false), isCurrent: isCurrent)
         }
         if let format = saved.format {
@@ -312,7 +314,8 @@ struct ConsoleCameraCommands {
         var current = try await read(mode)
         let saved = selection.restorable(for: profile, currentFormat: current.format, firmware: firmware)
         if mode == .photo, !profile.livePhotoFormatIDs.isEmpty,
-           saved.livePhoto == false || saved.format.map({ !profile.allowsLivePhoto(format: $0) }) == true {
+           saved.livePhoto == false || saved.rawCapture == true
+            || saved.format.map({ !profile.allowsLivePhoto(format: $0) }) == true {
             if current.livePhoto == nil { current.livePhoto = try? await readLivePhoto() }
             if current.livePhoto == true {
                 current = try await writeLivePhoto(false, isCurrent: isCurrent)
@@ -401,7 +404,8 @@ struct ConsoleCameraCommands {
             })
         }
         if let live = saved.livePhoto {
-            guard mode == .photo, !live || profile.allowsLivePhoto(format: current.format) else {
+            let liveAllowed = profile.allowsLivePhoto(format: current.format) && current.rawCapture != true
+            guard mode == .photo, !live || liveAllowed else {
                 throw ControlError.settingUnavailable
             }
             if current.livePhoto == nil { current.livePhoto = try? await readLivePhoto() }

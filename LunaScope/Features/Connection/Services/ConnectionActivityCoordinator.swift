@@ -8,6 +8,10 @@ final class ConnectionActivityCoordinator {
         let status: CameraConnectionActivity.Status
         /// 连续拍摄间隔（秒），其它状态为空。
         let intervalSeconds: Double?
+        /// 相册传输进度。未传输时为空。name 是当前文件名。
+        let transferCompleted: Int?
+        let transferTotal: Int?
+        let transferName: String?
         let canStart: Bool
     }
 
@@ -48,7 +52,9 @@ final class ConnectionActivityCoordinator {
         }
         guard requested != lastPresented else { return }
         let state = CameraConnectionActivity.ContentState(
-            status: requested.status, intervalSeconds: requested.intervalSeconds)
+            status: requested.status, intervalSeconds: requested.intervalSeconds,
+            transferCompleted: requested.transferCompleted, transferTotal: requested.transferTotal,
+            transferName: requested.transferName)
         // 不设过期时间，避免系统把活动标成需要打开 App 确认。
         let content = ActivityContent(state: state, staleDate: nil)
         if let activity {

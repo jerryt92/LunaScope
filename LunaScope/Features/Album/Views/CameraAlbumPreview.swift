@@ -14,6 +14,7 @@ struct CameraAlbumPreview: View {
     @State private var immersive = false
     @State private var showsInfo = false
     @State private var showsDeleteFeedback = false
+    @State private var showsSaveFeedback = false
     @State private var confirmsDelete = false
     @State private var dismissProgress = 0.0
     @State private var video = CameraAlbumVideoPlayback()
@@ -133,7 +134,7 @@ struct CameraAlbumPreview: View {
                             .padding(.top, 6)
                             .accessibilityLabel(Text("album.badge.live"))
                     }
-                    if current.kind == .raw {
+                    if current.showsRawBadge {
                         Image(uiImage: CameraAlbumRawBadge.preview)
                             .renderingMode(.template)
                             .padding(.top, 6)
@@ -194,7 +195,21 @@ struct CameraAlbumPreview: View {
                     .glassEffect(.regular, in: .capsule)
                     .accessibilityIdentifier("album.deleting.media")
             }
+            if showsSaveFeedback, model.transferring {
+                Text(model.transferProgressText)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .font(.footnote.weight(.semibold))
+                    .padding(10)
+                    .glassEffect(.regular, in: .capsule)
+                    .accessibilityIdentifier("album.saving.media")
+            }
             if showsDeleteFeedback, let notice = model.notice, notice.isError {
+                Text(notice.text).font(.footnote)
+                    .padding(10)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 14))
+            }
+            if showsSaveFeedback, let notice = model.notice {
                 Text(notice.text).font(.footnote)
                     .padding(10)
                     .glassEffect(.regular, in: .rect(cornerRadius: 14))
@@ -206,6 +221,20 @@ struct CameraAlbumPreview: View {
                 } else {
                     HStack(spacing: 12) {
                         Button {
+                            showsSaveFeedback = true
+                            model.transfer(current, in: session)
+                        } label: {
+                            Group {
+                                if model.transferring { ProgressView() }
+                                else { Image(systemName: "square.and.arrow.down") }
+                            }
+                            .previewControl()
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!model.opened || model.deleting || model.transferring)
+                        .accessibilityLabel(Text("album.save"))
+                        .accessibilityIdentifier("album.preview.save")
+                        Button {
                             confirmsDelete = true
                         } label: {
                             Group {
@@ -215,7 +244,7 @@ struct CameraAlbumPreview: View {
                             .previewControl()
                         }
                         .buttonStyle(.plain)
-                        .disabled(!model.opened || model.deleting)
+                        .disabled(!model.opened || model.deleting || model.transferring)
                         .accessibilityLabel(Text("album.delete"))
                         .accessibilityIdentifier("album.preview.delete")
                         Button {
@@ -254,6 +283,9 @@ struct CameraAlbumPreview: View {
                 }
                 if current.kind == .livePhoto {
                     Text("album.badge.live")
+                }
+                if current.showsRawBadge {
+                    Text("album.badge.raw")
                 }
                 if let duration = current.duration {
                     Text(Duration.seconds(duration).formatted(.time(pattern: .minuteSecond)))

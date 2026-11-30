@@ -179,6 +179,7 @@ final class CameraAlbumTests: XCTestCase {
 
         let shown = model.sections.flatMap(\.items)
         XCTAssertEqual(shown.map(\.uri), [jpg.uri])
+        XCTAssertEqual(shown.first?.showsRawBadge, true)
         XCTAssertEqual(model.sections.map(\.key), ["2026-08-18"])
         let parts = Calendar.current.dateComponents(
             [.year, .month, .day, .hour, .minute], from: try XCTUnwrap(shown.first?.date))
@@ -194,6 +195,46 @@ final class CameraAlbumTests: XCTestCase {
         try await waitFor { !model.deleting }
         XCTAssertEqual(service.deletedURIs, [raw.uri, jpg.uri])
         XCTAssertTrue(model.sections.isEmpty)
+        model.updateContext(cameraID: cameraID, connected: true, active: false)
+    }
+
+    @MainActor
+    func testTransferSavesJPGAndRAWSeparatelyAndPackagesLivePhoto() async throws {
+        let jpg = CameraAlbumItem(file: LunaMediaFile(
+            uri: "/DCIM/Camera01/IMG_20260818_184246_00_001.jpg"))
+        let raw = CameraAlbumItem(file: LunaMediaFile(
+            uri: "/DCIM/Camera01/IMG_20260818_184246_00_001.dng"))
+        let plain = CameraAlbumItem(file: LunaMediaFile(
+            uri: "/DCIM/Camera01/IMG_20260818_120000_00_002.jpg"))
+        let live = CameraAlbumItem(file: LunaMediaFile(
+            uri: "/DCIM/Camera01/LIV_20260818120000.jpg"))
+        let service = AlbumAccessStub(items: [jpg, raw, plain, live])
+        let model = CameraAlbumModel(camera: CameraController(), service: service)
+        let cameraID = UUID()
+        model.updateContext(cameraID: cameraID, connected: true, active: true)
+        try await waitFor { model.hasSnapshot && !model.loading }
+
+        model.toggleSelectionMode()
+        model.toggleGroup([jpg.id])
+        model.transferSelected()
+        try await waitFor { !model.transferring && service.exported.count == 2 }
+        XCTAssertEqual(service.exported.map(\.uri), [jpg.uri, raw.uri])
+        XCTAssertEqual(service.exported.map(\.livePhoto), [false, false])
+        XCTAssertFalse(model.camera.transferringMedia)
+        XCTAssertEqual(model.notice?.isError, false)
+
+        model.toggleSelectionMode()
+        model.toggleGroup([plain.id])
+        model.transferSelected()
+        try await waitFor { !model.transferring && service.exported.count == 3 }
+        XCTAssertEqual(service.exported.last?.livePhoto, false)
+
+        model.toggleSelectionMode()
+        model.toggleGroup([live.id])
+        model.transferSelected()
+        try await waitFor { !model.transferring && service.exported.count == 4 }
+        XCTAssertEqual(service.exported.last?.uri, live.uri)
+        XCTAssertEqual(service.exported.last?.livePhoto, true)
         model.updateContext(cameraID: cameraID, connected: true, active: false)
     }
 
@@ -274,6 +315,7 @@ final class CameraAlbumTests: XCTestCase {
             metadata: try? LunaFileMetadata(Self.metadata(width: 3520, height: 2644))
         ))
         XCTAssertEqual(raw.kind, .raw)
+        XCTAssertTrue(raw.showsRawBadge)
         XCTAssertTrue(raw.isSelectable)
     }
 
@@ -303,6 +345,7 @@ private final class AlbumAccessStub: CameraAlbumAccess {
     var holdList = false
     var holdDelete = false
     private(set) var deletedURIs: [String] = []
+    private(set) var exported: [(uri: String, livePhoto: Bool)] = []
     private(set) var pendingList: CheckedContinuation<[CameraAlbumItem], Never>?
     private(set) var pendingPreview: CheckedContinuation<CameraAlbumPreviewMedia, Never>?
     private(set) var pendingDelete: CheckedContinuation<Void, Never>?
@@ -388,6 +431,10 @@ private final class AlbumAccessStub: CameraAlbumAccess {
         let pending = pendingPreview
         pendingPreview = nil
         pending?.resume(returning: .image(image))
+    }
+
+    func exportToPhotoLibrary(_ item: CameraAlbumItem, asLivePhoto: Bool) async throws {
+        exported.append((item.uri, asLivePhoto))
     }
 
     func delete(_ items: [CameraAlbumItem]) async throws {

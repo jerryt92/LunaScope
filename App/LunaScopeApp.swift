@@ -35,6 +35,9 @@ struct LunaScopeApp: App {
             continuous: connection.camera.continuousShooting,
             continuousInterval: connection.camera.continuousShooting
                 ? connection.camera.continuousInterval.seconds : nil,
+            transferCompleted: connection.camera.transferringMedia ? connection.camera.transferCompleted : nil,
+            transferTotal: connection.camera.transferringMedia ? connection.camera.transferTotal : nil,
+            transferName: connection.camera.transferringMedia ? connection.camera.transferName : nil,
             phase: scenePhase
         )
     }
@@ -50,5 +53,9 @@ private struct ActivityInputs: Equatable {
     let continuous: Bool
     /// 连拍进行中的间隔秒数，改间隔时刷新实时活动。
     let continuousInterval: Double?
+    /// 相册传输进度。变化时刷新实时活动。
+    let transferCompleted: Int?
+    let transferTotal: Int?
+    let transferName: String?
     let phase: ScenePhase
 }

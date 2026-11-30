@@ -8,11 +8,13 @@ final class CameraAlbumModel {
     private let service: any CameraAlbumAccess
     @ObservationIgnored private var catalogTask: Task<Void, Never>?
     @ObservationIgnored private var deleteTask: Task<Void, Never>?
+    @ObservationIgnored private var transferTask: Task<Void, Never>?
     @ObservationIgnored private var catalogRequest = UUID()
     @ObservationIgnored private var deleteRequest = UUID()
+    @ObservationIgnored private var transferRequest = UUID()
     @ObservationIgnored private var connectionRevision = UUID()
     @ObservationIgnored private var failedStorage: CameraAlbumStorage?
-    /// 同名 DNG 不进网格，删除对应 JPG 时一起删掉。
+    /// 同名 DNG 不进网格。配有 DNG 的照片仍只显示一张，并打上 RAW 角标；删除时一起移除 DNG。
     @ObservationIgnored private var rawCompanions: [String: CameraAlbumItem] = [:]
     /// 相册页是否正在显示。删除进行中离开页面时不中断，结束后再释放相机。
     @ObservationIgnored private var browsing = false
@@ -30,6 +32,11 @@ final class CameraAlbumModel {
     private(set) var deleting = false
     private(set) var deletedCount = 0
     private(set) var deleteTotal = 0
+    private(set) var transferring = false
+    private(set) var transferredCount = 0
+    private(set) var transferTotal = 0
+    /// 当前正在保存的文件名。JPG 和 DNG 各算一项。
+    private(set) var transferName: String?
     private(set) var opened = false
     private(set) var notice: CameraController.Notice?
     private(set) var selection: Set<String> = []
@@ -43,6 +50,16 @@ final class CameraAlbumModel {
 
     var hasSnapshot: Bool { snapshots[storage] != nil }
     var itemCount: Int { sections.reduce(0) { $0 + $1.itemCount } }
+
+    /// 传输进度文案。有当前文件名时写到这一项。
+    var transferProgressText: String {
+        let completed = String(transferredCount)
+        let total = String(transferTotal)
+        if let transferName, !transferName.isEmpty {
+            return String(localized: "album.saving.item \(transferName) \(completed) \(total)")
+        }
+        return String(localized: "album.saving.progress \(completed) \(total)")
+    }
     var isAllSelected: Bool { !selectableIdentifiers.isEmpty && selection == selectableIdentifiers }
 
     func updateContext(cameraID: UUID?, connected: Bool, active: Bool) {
@@ -63,17 +80,17 @@ final class CameraAlbumModel {
             return
         }
         guard active else {
-            // 切到拍摄、设置等页面时，已开始的删除继续；只停掉列表刷新。
-            if deleting { pauseCatalog() }
+            // 切到拍摄、设置等页面时，已开始的删除或传输继续；只停掉列表刷新。
+            if deleting || transferring { pauseCatalog() }
             else { stop(cancelSelection: true) }
             return
         }
-        guard !deleting else { return }
+        guard !deleting, !transferring else { return }
         retry()
     }
 
     func retry() {
-        guard !loading, !deleting, cameraID != nil else { return }
+        guard !loading, !deleting, !transferring, cameraID != nil else { return }
         load(failedStorage ?? storage, readStorageStatus: !opened)
     }
 
@@ -155,21 +172,29 @@ final class CameraAlbumModel {
     private func publish(_ items: [CameraAlbumItem], storage: CameraAlbumStorage, request: UUID) async throws {
         try checkCatalog(request)
         let keepAll = isSelecting && isAllSelected
-        let visible = items.filter { $0.kind != .raw }
-        rawCompanions = Self.pairedRawFiles(in: items)
+        let companions = Self.pairedRawFiles(in: items)
+        // 配对的 DNG 不单独占一格，角标打在对应的 JPG 或实况上。
+        let visible = items.compactMap { item -> CameraAlbumItem? in
+            guard item.kind != .raw else { return nil }
+            guard companions[item.id] != nil else { return item }
+            var marked = item
+            marked.showsRawBadge = true
+            return marked
+        }
+        rawCompanions = companions
         guard !visible.isEmpty else { return }
         let groups = await Task.detached(priority: .userInitiated) {
             CameraAlbumDaySection.group(visible)
         }.value
         try checkCatalog(request)
-        rawCompanions = Self.pairedRawFiles(in: items)
+        rawCompanions = companions
         snapshots[storage] = groups
         let switchingStorage = storage != self.storage
         show(storage, sections: groups)
         if keepAll, !switchingStorage { selection = selectableIdentifiers }
     }
 
-    /// 网格只保留 JPG、实况和视频。RAW 按同目录同名挂到 JPG 上，供删除时一并移除。
+    /// 网格只保留一张 JPG、实况或视频。RAW 按同目录同名挂到这张照片上，供角标和删除使用。
     private static func pairedRawFiles(in items: [CameraAlbumItem]) -> [String: CameraAlbumItem] {
         var rawByStem: [String: CameraAlbumItem] = [:]
         for item in items where item.kind == .raw {
@@ -228,6 +253,12 @@ final class CameraAlbumModel {
         deleteTask = nil
         deleting = false
         camera.setDeletingMedia(false)
+        transferRequest = UUID()
+        transferTask?.cancel()
+        transferTask = nil
+        transferring = false
+        transferName = nil
+        camera.clearTransferProgress()
         releaseAlbum()
         if cancelSelection { self.cancelSelection() }
     }
@@ -274,24 +305,24 @@ final class CameraAlbumModel {
     }
 
     func toggleSelectionMode() {
-        guard !deleting else { return }
+        guard !deleting, !transferring else { return }
         if isSelecting { cancelSelection() }
         else if !selectableIdentifiers.isEmpty { isSelecting = true }
     }
 
     func commitSelection(_ identifiers: Set<String>) {
-        guard isSelecting, !deleting else { return }
+        guard isSelecting, !deleting, !transferring else { return }
         selection = identifiers.intersection(selectableIdentifiers)
         selectionPreviewCount = nil
     }
 
     func previewSelectionCount(_ count: Int?) {
-        guard isSelecting, !deleting, selectionPreviewCount != count else { return }
+        guard isSelecting, !deleting, !transferring, selectionPreviewCount != count else { return }
         selectionPreviewCount = count
     }
 
     func toggleGroup(_ identifiers: Set<String>) {
-        guard isSelecting, !deleting else { return }
+        guard isSelecting, !deleting, !transferring else { return }
         selectionPreviewCount = nil
         let targets = identifiers.intersection(selectableIdentifiers)
         if targets.isSubset(of: selection) { selection.subtract(targets) }
@@ -368,6 +399,100 @@ final class CameraAlbumModel {
             notice = .init(
                 text: String(localized: "album.deletePartial \(String(deletedCount)) \(String(failures))"),
                 isError: true)
+        }
+    }
+
+    /// 把已选照片写入系统照片的 LunaScope 相册。文件仍留在相机里。
+    func transferSelected() {
+        let selected = selection
+        let items = sections.flatMap(\.items).filter { selected.contains($0.id) }
+        transfer(items, clearSelection: true)
+    }
+
+    /// 把预览中的这一张写入系统相册。配有 RAW 时 JPG 和 DNG 分开保存。
+    func transfer(_ item: CameraAlbumItem, in session: CameraAlbumPreviewSession) {
+        guard session.cameraID == cameraID, session.storage == storage, item.isSelectable else { return }
+        transfer([item], clearSelection: false)
+    }
+
+    /// 一次写入图库的一项。实况照片是一项，配对的 DNG 另算一项。
+    private struct TransferStep {
+        let item: CameraAlbumItem
+        let livePhoto: Bool
+    }
+
+    /// 可见照片后面紧跟它的 DNG，进度按每个文件推进。
+    private func transferSteps(for items: [CameraAlbumItem]) -> [TransferStep] {
+        var steps: [TransferStep] = []
+        for item in items {
+            steps.append(TransferStep(item: item, livePhoto: item.kind == .livePhoto))
+            if let raw = rawCompanions[item.id] {
+                steps.append(TransferStep(item: raw, livePhoto: false))
+            }
+        }
+        return steps
+    }
+
+    private func transfer(_ items: [CameraAlbumItem], clearSelection: Bool) {
+        let steps = transferSteps(for: items)
+        guard opened, !deleting, !transferring, !steps.isEmpty else { return }
+        let request = UUID()
+        transferRequest = request
+        transferring = true
+        transferredCount = 0
+        transferTotal = steps.count
+        transferName = steps.first?.item.filename
+        notice = nil
+        camera.setTransferProgress(completed: 0, total: steps.count, name: transferName)
+        transferTask = Task { [weak self] in
+            guard let self else { return }
+            await self.transferFiles(steps, clearSelection: clearSelection, request: request)
+        }
+    }
+
+    private func transferFiles(_ steps: [TransferStep], clearSelection: Bool, request: UUID) async {
+        var failures = 0
+        var denied = false
+        for step in steps {
+            do {
+                try Task.checkCancellation()
+                guard request == transferRequest else { return }
+                transferName = step.item.filename
+                camera.setTransferProgress(completed: transferredCount, total: transferTotal, name: transferName)
+                try await service.exportToPhotoLibrary(step.item, asLivePhoto: step.livePhoto)
+                try Task.checkCancellation()
+                guard request == transferRequest else { return }
+                transferredCount += 1
+                camera.setTransferProgress(completed: transferredCount, total: transferTotal, name: transferName)
+            } catch is CancellationError {
+                break
+            } catch ConsolePhotoSaverError.accessDenied {
+                guard request == transferRequest else { return }
+                denied = true
+                camera.notePhotoAddDenied()
+                break
+            } catch {
+                guard request == transferRequest else { return }
+                failures += 1
+                AppLog.error(error, context: "album.transfer")
+            }
+        }
+        guard request == transferRequest else { return }
+        let saved = transferredCount
+        transferTask = nil
+        transferring = false
+        transferName = nil
+        camera.clearTransferProgress()
+        if clearSelection { cancelSelection() }
+        if !browsing { releaseAlbum() }
+        if denied {
+            notice = .init(text: String(localized: "console.error.albumDenied"), isError: true)
+        } else if failures > 0 {
+            notice = .init(
+                text: String(localized: "album.savePartial \(String(saved)) \(String(failures))"),
+                isError: true)
+        } else if saved > 0 {
+            notice = .init(text: String(localized: "album.save.done \(String(saved))"), isError: false)
         }
     }
 

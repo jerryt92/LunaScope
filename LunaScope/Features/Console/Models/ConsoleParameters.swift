@@ -308,8 +308,10 @@ struct ConsoleParameters: Codable, Equatable {
         }
         if copy.exposureControlMode == .basic { copy.clearProfessionalOverrides() }
         if let bias = copy.exposureBiasTenths, !(-40...40).contains(bias) { copy.exposureBiasTenths = nil }
+        // 超清规格和 RAW 都不支持实况，套用时丢掉实况，避免两者一起写回。
         if native != .photo || profile.livePhotoFormatIDs.isEmpty
-            || (livePhoto == true && !profile.allowsLivePhoto(format: targetFormat)) {
+            || (copy.livePhoto == true && !profile.allowsLivePhoto(format: targetFormat))
+            || (copy.livePhoto == true && copy.rawCapture == true) {
             copy.livePhoto = nil
         }
         for id in Self.imageControlIDs {

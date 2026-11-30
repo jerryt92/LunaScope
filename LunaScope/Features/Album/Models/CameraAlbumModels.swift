@@ -28,6 +28,8 @@ nonisolated struct CameraAlbumItem: Identifiable, Equatable, Sendable {
     let dimensions: CameraAlbumDimensions?
     let duration: TimeInterval?
     let proxyURI: String?
+    /// 网格和预览是否显示 RAW 角标。单独的 DNG，以及配有同名 DNG 的 JPG / 实况，都为 true。
+    var showsRawBadge: Bool
 
     var id: String { uri }
     var isSelectable: Bool { kind == .photo || kind == .livePhoto || kind == .raw || kind == .video }
@@ -52,6 +54,7 @@ nonisolated struct CameraAlbumItem: Identifiable, Equatable, Sendable {
         else if ["jpg", "jpeg"].contains(ext) { kind = .photo }
         else if ext == "dng" { kind = .raw }
         else { kind = .other }
+        showsRawBadge = kind == .raw
     }
 
     /// 优先用相机元数据里的本地墙钟时间；没有元数据时从文件名解析，避免大量照片被归到未知时间。

@@ -39,6 +39,8 @@ protocol CameraAlbumAccess: AnyObject {
     func thumbnail(_ item: CameraAlbumItem, cameraID: UUID, storage: CameraAlbumStorage) async -> UIImage?
     func preview(_ item: CameraAlbumItem, onBusy: (Bool) -> Void) async throws -> CameraAlbumPreviewMedia
     func delete(_ items: [CameraAlbumItem]) async throws
+    /// 下载一个文件并写入 LunaScope 相册。实况照片封装为系统实况后导入。
+    func exportToPhotoLibrary(_ item: CameraAlbumItem, asLivePhoto: Bool) async throws
 }
 
 /// 浏览相册时独占拍摄会话。保留实况与拍摄状态，避免触发云台收起。
@@ -47,6 +49,7 @@ final class CameraAlbumService: CameraAlbumAccess {
     private let camera: CameraController
     private let owner = UUID()
     private let downloader = CameraMediaDownload()
+    private let photoSaver = ConsolePhotoSaver()
     /// 单次文件名请求的条数。第一页返回后就可以显示网格。
     static let fileListPageSize: UInt32 = 100
     private let thumbnailCache = NSCache<NSString, UIImage>()
@@ -255,6 +258,15 @@ final class CameraAlbumService: CameraAlbumAccess {
         case .other:
             throw CameraAlbumError.unreadable
         }
+    }
+
+    /// 等相机空闲后下载。每个文件单独写入，实况照片按系统实况导入。
+    func exportToPhotoLibrary(_ item: CameraAlbumItem, asLivePhoto: Bool) async throws {
+        let operation = lease
+        let link = try currentLink()
+        try await waitUntilIdle(link, operation)
+        try check(link, operation)
+        try await photoSaver.save(uri: item.uri, host: link.host, livePhoto: asLivePhoto)
     }
 
     /// 删除和列目录、缩略图一样走 mediaControl，不能直接占控制链路。

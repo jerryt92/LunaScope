@@ -923,7 +923,7 @@ final class ConsoleControlsTests: XCTestCase {
     }
 
     @MainActor
-    func testPhotoParameterSaveRestoresFormatAndRAWBeforeLivePhoto() async throws {
+    func testPhotoParameterSaveDropsLivePhotoWhenRAWIsOn() async throws {
         let wire = PhotoWire()
         let session = LunaCameraSession(send: { try await wire.send($0) }, functionMode: { 6 }, readSettings: {}, readCapture: {})
         session.linkChanged(.streaming, serial: nil)
@@ -933,8 +933,11 @@ final class ConsoleControlsTests: XCTestCase {
         saved.rawCapture = true
         saved.livePhoto = true
         let restored = try await commands.restore(saved)
-        XCTAssertTrue(saved.isConfirmed(by: restored))
-        XCTAssertEqual(wire.writes, [[40, 63, 30], [25], [85]])
+        var expected = saved
+        expected.livePhoto = nil
+        XCTAssertTrue(expected.isConfirmed(by: restored))
+        XCTAssertNotEqual(restored.livePhoto, true)
+        XCTAssertEqual(wire.writes, [[40, 63, 30], [25]])
     }
 
     @MainActor

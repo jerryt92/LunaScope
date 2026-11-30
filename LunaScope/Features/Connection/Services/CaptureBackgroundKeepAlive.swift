@@ -10,7 +10,7 @@ final class CaptureBackgroundKeepAlive {
     private var captureActive = false
     private var pipActive = false
 
-    /// 按拍摄与画中画状态同步后台音频保活。
+    /// 按需要保活的状态同步后台音频。拍摄或后台传输时打开；画中画占用音频时不叠静音播放。
     func sync(captureActive: Bool, pipActive: Bool) {
         self.captureActive = captureActive
         self.pipActive = pipActive

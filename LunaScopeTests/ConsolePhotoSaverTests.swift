@@ -36,6 +36,28 @@ final class ConsolePhotoSaverTests: XCTestCase {
         // 头部长度按类型不同：JPEG/DNG 4 字节，MP4 8 字节，均加 24 字节正文。
         XCTAssertEqual(library.saved.map(\.bytes.count), [28, 28, 32])
         XCTAssertEqual(library.album, "LunaScope")
+        XCTAssertEqual(library.saved.map(\.live), [false, false, false])
+        XCTAssertEqual(library.saved.map(\.filename), ["IMG_1.jpg", "IMG_1.dng", "VID_1.mp4"])
+        XCTAssertEqual(library.saved.map(\.urlName), ["IMG_1.jpg", "IMG_1.dng", "VID_1.mp4"])
+    }
+
+    @MainActor
+    func testSaveKeepsJPEGAndDNGAsSeparateLibraryItems() async throws {
+        let library = FakeLibrary()
+        let saver = ConsolePhotoSaver(library: library) { url in
+            let ext = url.pathExtension.lowercased()
+            let magic: [UInt8] = ext == "dng" ? [0x49, 0x49, 0x2A, 0x00] : [0xFF, 0xD8, 0xFF, 0xE0]
+            let payload = Data(magic + Array(repeating: 0x22, count: 8))
+            let file = try self.makeFile([UInt8](payload), ext: ext)
+            return (file, try self.response(for: url, length: payload.count))
+        }
+        try await saver.save(uri: "/DCIM/Camera01/IMG_1.jpg", host: "192.168.42.1")
+        try await saver.save(uri: "/DCIM/Camera01/IMG_1.dng", host: "192.168.42.1")
+        XCTAssertEqual(library.saved.map(\.ext), ["jpg", "dng"])
+        XCTAssertEqual(library.saved.map(\.filename), ["IMG_1.jpg", "IMG_1.dng"])
+        XCTAssertEqual(library.saved.map(\.urlName), ["IMG_1.jpg", "IMG_1.dng"])
+        XCTAssertEqual(library.saved.map(\.live), [false, false])
+        XCTAssertEqual(library.album, "LunaScope")
     }
 
     @MainActor
@@ -96,7 +118,13 @@ final class ConsolePhotoSaverTests: XCTestCase {
 
 @MainActor
 private final class FakeLibrary: PhotoLibraryAccess {
-    struct Saved { let ext: String; let bytes: [UInt8] }
+    struct Saved {
+        let ext: String
+        let filename: String
+        let urlName: String
+        let bytes: [UInt8]
+        let live: Bool
+    }
 
     var allow = true
     var saved: [Saved] = []
@@ -104,9 +132,26 @@ private final class FakeLibrary: PhotoLibraryAccess {
 
     func requestAddAccess() async -> Bool { allow }
 
-    func add(fileAt url: URL, toAlbumNamed name: String) async throws {
+    func add(fileAt url: URL, filename: String, toAlbumNamed name: String) async throws {
         let bytes = [UInt8](try Data(contentsOf: url))
-        saved.append(Saved(ext: url.pathExtension.lowercased(), bytes: bytes))
+        saved.append(Saved(
+            ext: url.pathExtension.lowercased(),
+            filename: filename,
+            urlName: url.lastPathComponent,
+            bytes: bytes,
+            live: false))
+        album = name
+    }
+
+    func addLivePhoto(
+        stillAt stillURL: URL, stillFilename: String,
+        videoAt videoURL: URL, videoFilename: String,
+        toAlbumNamed name: String
+    ) async throws {
+        _ = try Data(contentsOf: stillURL)
+        _ = try Data(contentsOf: videoURL)
+        saved.append(Saved(
+            ext: "live", filename: stillFilename, urlName: stillURL.lastPathComponent, bytes: [], live: true))
         album = name
     }
 }

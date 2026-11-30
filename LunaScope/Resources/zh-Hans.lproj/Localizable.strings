@@ -14,6 +14,10 @@
 
 "activity.camera.recording" = "正在录像…";
 
+"activity.camera.saving %@ %@" = "正在保存到相册 %1$@/%2$@";
+
+"activity.camera.savingItem %@ %@ %@" = "正在保存 %1$@（%2$@/%3$@）";
+
 "activity.camera.title" = "LunaScope";
 
 "album.badge.live" = "实况照片";
@@ -39,6 +43,16 @@
 "album.deleting.media" = "正在删除媒体";
 
 "album.deselectAll" = "取消全选";
+
+"album.save" = "保存到相册";
+
+"album.save.done %@" = "已保存 %1$@ 项到 LunaScope 相册";
+
+"album.savePartial %@ %@" = "已保存 %1$@ 项，%2$@ 项失败";
+
+"album.saving.progress %@ %@" = "正在保存到相册 %1$@/%2$@";
+
+"album.saving.item %@ %@ %@" = "正在保存 %1$@（%2$@/%3$@）";
 
 "album.empty" = "这个存储里没有文件";
 
@@ -280,6 +294,12 @@
 "console.livePhoto.title" = "实况照片";
 "console.livePhoto.switchToStandard" = "超清不支持实况，已自动切换为标准照片。";
 "console.livePhoto.turnedOffForFormat" = "所选规格不支持实况，已自动关闭实况照片。";
+
+"console.livePhoto.turnedOffForRAW" = "RAW 不支持实况，已自动关闭实况照片。";
+
+"console.raw.turnedOffForLivePhoto" = "实况不支持 RAW，已自动关闭 RAW。";
+
+"console.livePhoto.switchToStandardAndTurnOffRAW" = "实况不支持超清和 RAW，已自动切换为标准照片并关闭 RAW。";
 
 "console.mode.continuousPhoto" = "连续拍摄";
 

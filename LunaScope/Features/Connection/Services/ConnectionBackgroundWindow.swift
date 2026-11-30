@@ -17,6 +17,11 @@ final class ConnectionBackgroundWindow {
         finishCurrentTask()
     }
 
+    /// 停止到期后续约。当前这段后台时间保留到系统回收。
+    func stopRenewing() {
+        keepAlive = false
+    }
+
     private func requestIfNeeded() {
         guard task == .invalid else { return }
         task = UIApplication.shared.beginBackgroundTask(withName: "CameraConnection") { [weak self] in

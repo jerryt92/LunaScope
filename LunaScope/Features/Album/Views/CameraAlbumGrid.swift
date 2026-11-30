@@ -1255,7 +1255,8 @@ struct CameraAlbumGrid: UIViewRepresentable {
             mark.autoresizingMask = [.flexibleLeftMargin, .flexibleBottomMargin]
             contentView.addSubview(mark)
 
-            rawPhotoMark.center = CGPoint(x: 6 + rawPhotoMark.bounds.width / 2, y: frame.height - 15)
+            rawPhotoMark.contentMode = .scaleAspectFit
+            rawPhotoMark.frame = CGRect(x: 6, y: frame.height - 20, width: 28, height: 14)
             rawPhotoMark.autoresizingMask = [.flexibleTopMargin, .flexibleRightMargin]
             rawPhotoMark.isAccessibilityElement = true
             rawPhotoMark.accessibilityLabel = String(localized: CameraAlbumRawBadge.accessibilityTitle)
@@ -1297,6 +1298,20 @@ struct CameraAlbumGrid: UIViewRepresentable {
 
         required init?(coder: NSCoder) { fatalError() }
 
+        /// RAW 角标固定在缩略图左下角。两者同时出现时，实况图标让到 RAW 右侧。
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let size = rawPhotoMark.image?.size ?? CGSize(width: 28, height: 14)
+            rawPhotoMark.frame = CGRect(
+                x: 6,
+                y: max(0, bounds.height - size.height - 6),
+                width: size.width,
+                height: size.height
+            )
+            let liveX: CGFloat = rawPhotoMark.isHidden ? 4 : rawPhotoMark.frame.maxX + 4
+            livePhotoMark.frame = CGRect(x: liveX, y: max(0, bounds.height - 26), width: 20, height: 20)
+        }
+
         override func prepareForReuse() {
             super.prepareForReuse()
             cancelThumbnailLoad()
@@ -1321,7 +1336,7 @@ struct CameraAlbumGrid: UIViewRepresentable {
             if item.isSelectable { accessibilityTraits.insert(.button) }
             else { accessibilityTraits.remove(.button) }
             contentView.backgroundColor = .secondarySystemBackground
-            rawPhotoMark.isHidden = item.kind != .raw
+            rawPhotoMark.isHidden = !item.showsRawBadge
             livePhotoMark.isHidden = item.kind != .livePhoto
             videoMark.isHidden = item.kind != .video
             videoDurationLabel.text = item.duration.map(Self.durationText(for:))

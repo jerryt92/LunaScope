@@ -14,6 +14,10 @@
 
 "activity.camera.recording" = "Recording…";
 
+"activity.camera.saving %@ %@" = "Saving to Photos %1$@/%2$@";
+
+"activity.camera.savingItem %@ %@ %@" = "Saving %1$@ (%2$@/%3$@)";
+
 "activity.camera.title" = "LunaScope";
 
 "album.badge.live" = "Live Photo";
@@ -39,6 +43,16 @@
 "album.deleting.media" = "Deleting media";
 
 "album.deselectAll" = "Deselect all";
+
+"album.save" = "Save to Photos";
+
+"album.save.done %@" = "Saved %1$@ items to the LunaScope album";
+
+"album.savePartial %@ %@" = "Saved %1$@, %2$@ failed";
+
+"album.saving.progress %@ %@" = "Saving to Photos %1$@/%2$@";
+
+"album.saving.item %@ %@ %@" = "Saving %1$@ (%2$@/%3$@)";
 
 "album.empty" = "No files in this storage";
 
@@ -280,6 +294,12 @@
 "console.livePhoto.title" = "Live Photo";
 "console.livePhoto.switchToStandard" = "Ultra Photo doesn’t support Live Photo, so the camera switched to Standard Photo.";
 "console.livePhoto.turnedOffForFormat" = "This photo size doesn’t support Live Photo, so Live Photo was turned off.";
+
+"console.livePhoto.turnedOffForRAW" = "RAW doesn’t support Live Photo, so Live Photo was turned off.";
+
+"console.raw.turnedOffForLivePhoto" = "Live Photo doesn’t support RAW, so RAW was turned off.";
+
+"console.livePhoto.switchToStandardAndTurnOffRAW" = "Live Photo doesn’t support Ultra Photo or RAW, so the camera switched to Standard Photo and turned RAW off.";
 
 "console.mode.continuousPhoto" = "Continuous";
 
