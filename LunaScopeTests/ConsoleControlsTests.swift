@@ -331,9 +331,13 @@ final class ConsoleControlsTests: XCTestCase {
         controller.renameParameterSave("旧名", to: "  夜景  ")
         XCTAssertEqual(controller.parameterSaveState.saves.first?.name, "夜景")
         XCTAssertEqual(try store.load().saves.first?.name, "夜景")
-        // 空名落盘为当前语言的「拍摄参数」（名字来自文件名，不能为空）。
+        // 空名落盘为「拍摄参数-yyyyMMddHHmmss」（名字来自文件名，不能为空）。
         controller.renameParameterSave("夜景", to: "   ")
-        XCTAssertEqual(try store.load().saves.first?.name, String(localized: "console.parameterSaves.defaultName"))
+        let stamped = try XCTUnwrap(store.load().saves.first?.name)
+        let prefix = String(localized: "console.parameterSaves.defaultName") + "-"
+        XCTAssertTrue(stamped.hasPrefix(prefix), stamped)
+        XCTAssertEqual(stamped.count, prefix.count + 14, stamped)
+        XCTAssertTrue(stamped.dropFirst(prefix.count).allSatisfy(\.isNumber), stamped)
     }
 
     @MainActor

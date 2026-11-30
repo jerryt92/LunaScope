@@ -9,6 +9,20 @@ struct ParameterSave: Codable, Identifiable, Equatable {
     let name: String
     let savedAt: Date
     let parameters: ConsoleParameters
+
+    private static let fileStamp: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyyMMddHHmmss"
+        return formatter
+    }()
+
+    /// 未命名时的文件名：当前语言的「拍摄参数」加本地时间，如 `拍摄参数-20261123133454`。
+    static func defaultFileName(at date: Date = .now) -> String {
+        let title = String(localized: "console.parameterSaves.defaultName")
+        return "\(title)-\(fileStamp.string(from: date))"
+    }
 }
 
 /// 参数保存的会话聚合：列表 + 云台位置 + 连拍偏好。
@@ -205,7 +219,7 @@ final class ParameterSaveStore {
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-        let names = uniqueFileNames(for: state.saves)
+        let names = state.saves.map { fileName(for: $0) }
         var keptURLs = Set<URL>()
         for (item, name) in zip(state.saves, names) {
             let url = try fileURL(named: name, in: folder)
@@ -285,22 +299,10 @@ final class ParameterSaveStore {
         }
     }
 
-    /// 为每条分配不冲突的文件名；空名用当前语言的「拍摄参数」。
-    private func uniqueFileNames(for saves: [ParameterSave]) -> [String] {
-        let fallback = String(localized: "console.parameterSaves.defaultName")
-        var used = Set<String>()
-        return saves.map { item in
-            var base = sanitizedFileName(item.name)
-            if base.isEmpty { base = fallback }
-            var candidate = base
-            var suffix = 2
-            while used.contains(candidate.lowercased()) {
-                candidate = "\(base) \(suffix)"
-                suffix += 1
-            }
-            used.insert(candidate.lowercased())
-            return candidate
-        }
+    /// 文件名用条目自己的名字；空名补成「拍摄参数-当前时间」。
+    private func fileName(for item: ParameterSave) -> String {
+        let trimmed = sanitizedFileName(item.name)
+        return trimmed.isEmpty ? ParameterSave.defaultFileName() : trimmed
     }
 
     private func sanitizedFileName(_ name: String) -> String {

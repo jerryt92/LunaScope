@@ -23,7 +23,7 @@ struct ParameterSaveView: View {
                 } else {
                     Section {
                         Button("console.parameterSaves.save", systemImage: "plus") {
-                            name = String(localized: "console.parameterSaves.defaultName")
+                            name = ParameterSave.defaultFileName()
                             naming = true
                         }
                         .disabled(!camera.canSaveParameterSave)

@@ -1525,7 +1525,7 @@ final class CameraController {
         catch { report(String(localized: "console.error.parameterSaveDelete"), error: error) }
     }
 
-    /// 按原名称重命名（可留空；空名落盘为当前语言的「拍摄参数」）。
+    /// 按原名称重命名（可留空；空名落盘为「拍摄参数-当前时间」）。
     func renameParameterSave(_ name: String, to newName: String) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         var next = parameterSaveState
