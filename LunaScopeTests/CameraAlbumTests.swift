@@ -214,12 +214,16 @@ final class CameraAlbumTests: XCTestCase {
         model.updateContext(cameraID: cameraID, connected: true, active: true)
         try await waitFor { model.hasSnapshot && !model.loading }
 
+        let progress = ProgressBox()
+        model.onGridItemProgress = { id, fraction in progress.values.append((id: id, fraction: fraction)) }
         model.toggleSelectionMode()
         model.toggleGroup([jpg.id])
         model.transferSelected()
         try await waitFor { !model.transferring && service.exported.count == 2 }
         XCTAssertEqual(service.exported.map(\.uri), [jpg.uri, raw.uri])
         XCTAssertEqual(service.exported.map(\.livePhoto), [false, false])
+        XCTAssertTrue(progress.values.contains { $0.id == jpg.id && $0.fraction == 0.4 })
+        XCTAssertFalse(progress.values.contains { $0.id == raw.id })
         XCTAssertFalse(model.camera.transferringMedia)
         XCTAssertEqual(model.notice?.isError, false)
 
@@ -338,6 +342,11 @@ final class CameraAlbumTests: XCTestCase {
 }
 
 @MainActor
+private final class ProgressBox {
+    var values: [(id: String, fraction: Double?)] = []
+}
+
+@MainActor
 private final class AlbumAccessStub: CameraAlbumAccess {
     let image = UIImage()
     var items: [CameraAlbumStorage: [CameraAlbumItem]]
@@ -433,7 +442,10 @@ private final class AlbumAccessStub: CameraAlbumAccess {
         pending?.resume(returning: .image(image))
     }
 
-    func exportToPhotoLibrary(_ item: CameraAlbumItem, asLivePhoto: Bool) async throws {
+    func exportToPhotoLibrary(
+        _ item: CameraAlbumItem, asLivePhoto: Bool, progress: @escaping @MainActor (Double) -> Void
+    ) async throws {
+        progress(0.4)
         exported.append((item.uri, asLivePhoto))
     }
 

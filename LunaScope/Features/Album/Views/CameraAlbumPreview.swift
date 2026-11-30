@@ -52,6 +52,9 @@ struct CameraAlbumPreview: View {
             )
             .ignoresSafeArea()
             .accessibilityHint(current.kind == .livePhoto ? Text("album.preview.livePressHint") : Text(verbatim: ""))
+            CameraAlbumPreviewProgress(itemID: current.id) { model.onPreviewItemProgress = $0 }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
 
             status
                 .opacity(1 - dismissProgress)
@@ -76,7 +79,10 @@ struct CameraAlbumPreview: View {
                 closeAfterDelete()
             }
         }
-        .onDisappear { video.stop() }
+        .onDisappear {
+            video.stop()
+            model.onPreviewItemProgress = nil
+        }
         .accessibilityAction(.escape, close)
         .alert("album.delete.confirmTitle", isPresented: $confirmsDelete) {
             Button("album.delete", role: .destructive) {

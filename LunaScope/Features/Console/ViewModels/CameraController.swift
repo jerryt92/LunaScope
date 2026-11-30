@@ -194,8 +194,18 @@ final class CameraController {
     private(set) var transferCompleted = 0
     private(set) var transferTotal = 0
     private(set) var transferName: String?
+    /// 当前文件的下载比例。实时活动的进度条跟着它走。
+    private(set) var transferFraction: Double?
+    /// 传输结束后短暂显示的结果。
+    private(set) var transferResult: CameraConnectionActivity.TransferResult?
+    /// 部分失败时的失败项数。
+    private(set) var transferFailed: Int?
+    @ObservationIgnored private var transferResultTask: Task<Void, Never>?
     /// 进度变化时立刻刷新实时活动，不依赖 SwiftUI 在后台重绘。
     @ObservationIgnored var onActivityRelevantChange: (@MainActor () -> Void)?
+    /// 上次真正推给实时活动的比例和时间，避免每个数据包都刷新。
+    @ObservationIgnored private var activityPushedFraction: Double?
+    @ObservationIgnored private var activityFractionPushedAt: ContinuousClock.Instant?
     /// App 侧连续拍摄：底层仍用单张照片模式。
     private(set) var continuousPhoto = false
     private(set) var continuousShooting = false
@@ -2468,22 +2478,87 @@ final class CameraController {
         deletingMedia = active
     }
 
-    /// 更新相册传输进度。total 为 0 表示本次传输结束。name 是当前正在保存的文件。
-    func setTransferProgress(completed: Int, total: Int, name: String? = nil) {
+    /// 更新相册传输进度。total 为 0 表示本次传输结束。
+    /// fraction 是当前文件的下载比例；计数变化立刻推送，比例变化做节流。
+    func setTransferProgress(completed: Int, total: Int, name: String? = nil, fraction: Double? = nil) {
         let active = total > 0
         let nextName = active ? name : nil
-        guard transferringMedia != active || transferCompleted != completed
-            || transferTotal != total || transferName != nextName else { return }
+        let nextFraction = active ? fraction.map { min(1, max(0, $0)) } : nil
+        let structuralChange = transferringMedia != active
+            || transferCompleted != completed
+            || transferTotal != total
+            || transferName != nextName
+        if active, transferResult != nil {
+            transferResultTask?.cancel()
+            transferResult = nil
+            transferFailed = nil
+        }
         transferringMedia = active
         transferCompleted = completed
         transferTotal = total
         transferName = nextName
+        transferFraction = nextFraction
+        guard structuralChange || shouldPushFraction(nextFraction) else { return }
+        activityPushedFraction = nextFraction
+        activityFractionPushedAt = .now
         onActivityRelevantChange?()
     }
 
-    /// 结束相册传输并刷新实时活动。
+    /// 比例跨过约 2%，或距上次推送已过一会儿，才刷新实时活动。
+    private func shouldPushFraction(_ fraction: Double?) -> Bool {
+        if fraction == nil { return activityPushedFraction != nil }
+        if fraction == 0 || fraction == 1 { return activityPushedFraction != fraction }
+        guard let pushed = activityPushedFraction else { return true }
+        let moved = abs((fraction ?? 0) - pushed) >= 0.02
+        let due = activityFractionPushedAt.map { ContinuousClock.now - $0 >= .milliseconds(600) } ?? true
+        return moved && due
+    }
+
+    /// 结束进行中的传输。已经在展示的完成提示保留，直到它自己超时。
     func clearTransferProgress() {
-        setTransferProgress(completed: 0, total: 0, name: nil)
+        guard transferringMedia else { return }
+        transferResultTask?.cancel()
+        transferResult = nil
+        transferFailed = nil
+        setTransferProgress(completed: 0, total: 0, name: nil, fraction: nil)
+    }
+
+    /// 传输结束后单独提示结果，几秒后收回，恢复成已连接。
+    func finishTransfer(saved: Int, failed: Int, denied: Bool) {
+        transferResultTask?.cancel()
+        transferringMedia = false
+        transferFraction = nil
+        transferName = nil
+        transferCompleted = saved
+        transferTotal = saved + failed
+        transferFailed = failed
+        if denied {
+            transferResult = .denied
+        } else if failed > 0 {
+            transferResult = .partial
+        } else if saved > 0 {
+            transferResult = .saved
+        } else {
+            transferResult = nil
+        }
+        activityPushedFraction = nil
+        activityFractionPushedAt = nil
+        onActivityRelevantChange?()
+        guard transferResult != nil else { return }
+        transferResultTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            self?.dismissTransferResult()
+        }
+    }
+
+    /// 收起传输完成提示。
+    private func dismissTransferResult() {
+        guard transferResult != nil else { return }
+        transferResult = nil
+        transferFailed = nil
+        transferCompleted = 0
+        transferTotal = 0
+        onActivityRelevantChange?()
     }
 
     /// `reportsError` 为假时只记日志，不弹失败提示，也不因此结束调用方的循环。

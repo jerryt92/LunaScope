@@ -62,12 +62,18 @@ final class CameraConnectionLifetime: ObservableObject {
         else { status = .connecting }
         let keepFresh = phase == .active || capturing || transferring
         let interval = status == .continuous ? camera.continuousInterval.seconds : nil
-        let completed = transferring ? camera.transferCompleted : nil
-        let total = transferring ? camera.transferTotal : nil
+        let showingResult = camera.transferResult != nil
+        let includeTransfer = transferring || showingResult
+        let completed = includeTransfer ? camera.transferCompleted : nil
+        let total = includeTransfer ? camera.transferTotal : nil
         let name = transferring ? camera.transferName : nil
+        let fraction = transferring ? camera.transferFraction : nil
+        let failed = showingResult ? camera.transferFailed : nil
         return .init(
             status: status, intervalSeconds: interval,
-            transferCompleted: completed, transferTotal: total, transferName: name, canStart: keepFresh)
+            transferCompleted: completed, transferTotal: total, transferName: name,
+            transferFraction: fraction, transferResult: camera.transferResult, transferFailed: failed,
+            canStart: keepFresh)
     }
 
     func present(_ presentation: ConnectionActivityCoordinator.Presentation?) {

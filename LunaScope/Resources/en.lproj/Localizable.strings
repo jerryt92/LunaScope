@@ -16,6 +16,14 @@
 
 "activity.camera.saving %@ %@" = "Saving to Photos %1$@/%2$@";
 
+"activity.camera.savingNow" = "Saving";
+
+"activity.camera.savingStatus" = "Saving to Photos";
+
+"activity.camera.savedTitle" = "Saved";
+
+"activity.camera.savedDenied" = "Couldn’t save to Photos";
+
 "activity.camera.savingItem %@ %@ %@" = "Saving %1$@ (%2$@/%3$@)";
 
 "activity.camera.title" = "LunaScope";
@@ -53,6 +61,8 @@
 "album.saving.progress %@ %@" = "Saving to Photos %1$@/%2$@";
 
 "album.saving.item %@ %@ %@" = "Saving %1$@ (%2$@/%3$@)";
+
+"album.saving.fraction %@" = "Downloaded %1$@%%";
 
 "album.empty" = "No files in this storage";
 

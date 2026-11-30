@@ -40,7 +40,10 @@ protocol CameraAlbumAccess: AnyObject {
     func preview(_ item: CameraAlbumItem, onBusy: (Bool) -> Void) async throws -> CameraAlbumPreviewMedia
     func delete(_ items: [CameraAlbumItem]) async throws
     /// 下载一个文件并写入 LunaScope 相册。实况照片封装为系统实况后导入。
-    func exportToPhotoLibrary(_ item: CameraAlbumItem, asLivePhoto: Bool) async throws
+    /// `progress` 是这一份文件的下载比例。
+    func exportToPhotoLibrary(
+        _ item: CameraAlbumItem, asLivePhoto: Bool, progress: @escaping @MainActor (Double) -> Void
+    ) async throws
 }
 
 /// 浏览相册时独占拍摄会话。保留实况与拍摄状态，避免触发云台收起。
@@ -261,12 +264,16 @@ final class CameraAlbumService: CameraAlbumAccess {
     }
 
     /// 等相机空闲后下载。每个文件单独写入，实况照片按系统实况导入。
-    func exportToPhotoLibrary(_ item: CameraAlbumItem, asLivePhoto: Bool) async throws {
+    func exportToPhotoLibrary(
+        _ item: CameraAlbumItem, asLivePhoto: Bool, progress: @escaping @MainActor (Double) -> Void
+    ) async throws {
         let operation = lease
         let link = try currentLink()
         try await waitUntilIdle(link, operation)
         try check(link, operation)
-        try await photoSaver.save(uri: item.uri, host: link.host, livePhoto: asLivePhoto)
+        try await photoSaver.save(
+            uri: item.uri, host: link.host, livePhoto: asLivePhoto,
+            expectedBytes: item.byteCount, progress: progress)
     }
 
     /// 删除和列目录、缩略图一样走 mediaControl，不能直接占控制链路。

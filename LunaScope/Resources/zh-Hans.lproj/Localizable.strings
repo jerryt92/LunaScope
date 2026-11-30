@@ -16,6 +16,14 @@
 
 "activity.camera.saving %@ %@" = "正在保存到相册 %1$@/%2$@";
 
+"activity.camera.savingNow" = "正在保存";
+
+"activity.camera.savingStatus" = "正在保存到相册";
+
+"activity.camera.savedTitle" = "保存完成";
+
+"activity.camera.savedDenied" = "未能保存到相册";
+
 "activity.camera.savingItem %@ %@ %@" = "正在保存 %1$@（%2$@/%3$@）";
 
 "activity.camera.title" = "LunaScope";
@@ -53,6 +61,8 @@
 "album.saving.progress %@ %@" = "正在保存到相册 %1$@/%2$@";
 
 "album.saving.item %@ %@ %@" = "正在保存 %1$@（%2$@/%3$@）";
+
+"album.saving.fraction %@" = "已下载 %1$@%%";
 
 "album.empty" = "这个存储里没有文件";
 

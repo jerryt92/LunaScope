@@ -37,6 +37,18 @@ final class CameraAlbumModel {
     private(set) var transferTotal = 0
     /// 当前正在保存的文件名。JPG 和 DNG 各算一项。
     private(set) var transferName: String?
+    /// 缩略图上的单文件进度。不放进观察属性，避免每个数据包都重绘网格。
+    @ObservationIgnored var onGridItemProgress: (@MainActor (_ id: String, _ fraction: Double?) -> Void)? {
+        didSet { replayItemProgress(onGridItemProgress) }
+    }
+    /// 预览页上的同一进度。
+    @ObservationIgnored var onPreviewItemProgress: (@MainActor (_ id: String, _ fraction: Double?) -> Void)? {
+        didSet { replayItemProgress(onPreviewItemProgress) }
+    }
+    @ObservationIgnored private var itemTransfer: (id: String, fraction: Double)?
+    @ObservationIgnored private var activeTransferVisibleID: String?
+    /// 同一格连续保存 JPG 和 DNG 时，丢掉上一份文件迟到的进度。
+    @ObservationIgnored private var transferProgressToken = 0
     private(set) var opened = false
     private(set) var notice: CameraController.Notice?
     private(set) var selection: Set<String> = []
@@ -258,6 +270,7 @@ final class CameraAlbumModel {
         transferTask = nil
         transferring = false
         transferName = nil
+        endItemProgress()
         camera.clearTransferProgress()
         releaseAlbum()
         if cancelSelection { self.cancelSelection() }
@@ -419,18 +432,50 @@ final class CameraAlbumModel {
     private struct TransferStep {
         let item: CameraAlbumItem
         let livePhoto: Bool
+        /// 网格上能看见的那一格。配对 DNG 的进度画在 JPG 或实况缩略图上。
+        let visibleID: String
     }
 
     /// 可见照片后面紧跟它的 DNG，进度按每个文件推进。
     private func transferSteps(for items: [CameraAlbumItem]) -> [TransferStep] {
         var steps: [TransferStep] = []
         for item in items {
-            steps.append(TransferStep(item: item, livePhoto: item.kind == .livePhoto))
+            steps.append(TransferStep(item: item, livePhoto: item.kind == .livePhoto, visibleID: item.id))
             if let raw = rawCompanions[item.id] {
-                steps.append(TransferStep(item: raw, livePhoto: false))
+                steps.append(TransferStep(item: raw, livePhoto: false, visibleID: item.id))
             }
         }
         return steps
+    }
+
+    /// 把这一份文件的下载比例交给缩略图和预览。fraction 为空表示结束。
+    private func reportItemProgress(id: String, fraction: Double?) {
+        if let fraction {
+            if itemTransfer?.id == id, let current = itemTransfer?.fraction, fraction < current { return }
+            itemTransfer = (id, fraction)
+        } else if itemTransfer?.id == id {
+            itemTransfer = nil
+        }
+        onGridItemProgress?(id, fraction)
+        onPreviewItemProgress?(id, fraction)
+    }
+
+    private func replayItemProgress(_ handler: (@MainActor (String, Double?) -> Void)?) {
+        guard let handler, let itemTransfer else { return }
+        handler(itemTransfer.id, itemTransfer.fraction)
+    }
+
+    private func beginItemProgress(_ id: String) {
+        transferProgressToken += 1
+        activeTransferVisibleID = id
+        itemTransfer = nil
+        reportItemProgress(id: id, fraction: 0)
+    }
+
+    private func endItemProgress() {
+        guard let id = activeTransferVisibleID else { return }
+        activeTransferVisibleID = nil
+        reportItemProgress(id: id, fraction: nil)
     }
 
     private func transfer(_ items: [CameraAlbumItem], clearSelection: Bool) {
@@ -453,26 +498,39 @@ final class CameraAlbumModel {
     private func transferFiles(_ steps: [TransferStep], clearSelection: Bool, request: UUID) async {
         var failures = 0
         var denied = false
-        for step in steps {
+        for (index, step) in steps.enumerated() {
             do {
                 try Task.checkCancellation()
                 guard request == transferRequest else { return }
                 transferName = step.item.filename
                 camera.setTransferProgress(completed: transferredCount, total: transferTotal, name: transferName)
-                try await service.exportToPhotoLibrary(step.item, asLivePhoto: step.livePhoto)
+                beginItemProgress(step.visibleID)
+                let progressToken = transferProgressToken
+                try await service.exportToPhotoLibrary(step.item, asLivePhoto: step.livePhoto) { [weak self] fraction in
+                    guard let self, request == self.transferRequest, self.transferProgressToken == progressToken else { return }
+                    self.reportItemProgress(id: step.visibleID, fraction: fraction)
+                    self.camera.setTransferProgress(
+                        completed: self.transferredCount, total: self.transferTotal,
+                        name: self.transferName, fraction: fraction)
+                }
                 try Task.checkCancellation()
                 guard request == transferRequest else { return }
                 transferredCount += 1
                 camera.setTransferProgress(completed: transferredCount, total: transferTotal, name: transferName)
+                let continuesOnSameCell = steps.indices.contains(index + 1)
+                    && steps[index + 1].visibleID == step.visibleID
+                if !continuesOnSameCell { endItemProgress() }
             } catch is CancellationError {
                 break
             } catch ConsolePhotoSaverError.accessDenied {
                 guard request == transferRequest else { return }
+                endItemProgress()
                 denied = true
                 camera.notePhotoAddDenied()
                 break
             } catch {
                 guard request == transferRequest else { return }
+                endItemProgress()
                 failures += 1
                 AppLog.error(error, context: "album.transfer")
             }
@@ -482,7 +540,8 @@ final class CameraAlbumModel {
         transferTask = nil
         transferring = false
         transferName = nil
-        camera.clearTransferProgress()
+        endItemProgress()
+        camera.finishTransfer(saved: saved, failed: failures, denied: denied)
         if clearSelection { cancelSelection() }
         if !browsing { releaseAlbum() }
         if denied {

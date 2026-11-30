@@ -25,6 +25,9 @@ struct CameraAlbumGrid: UIViewRepresentable {
     let thumbnailRevision: Int
     let cachedThumbnail: (CameraAlbumItem) -> UIImage?
     let loadThumbnail: (CameraAlbumItem) async -> UIImage?
+    /// 把单文件进度接到可见缩略图上。网格销毁时调用取消注册。
+    let registerItemProgress: (@escaping @MainActor (String, Double?) -> Void) -> Void
+    let unregisterItemProgress: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -77,6 +80,8 @@ struct CameraAlbumGrid: UIViewRepresentable {
         }
         coordinator.collectionView?.delegate = nil
         coordinator.collectionView?.dataSource = nil
+        coordinator.unregisterItemProgress?()
+        coordinator.unregisterItemProgress = nil
     }
 
     func updateUIView(_ container: UIView, context: Context) {
@@ -104,6 +109,10 @@ struct CameraAlbumGrid: UIViewRepresentable {
         coordinator.onColumnCountChange = onColumnCountChange
         coordinator.onToggleDateGroup = onToggleDateGroup
         coordinator.onPreview = onPreview
+        coordinator.unregisterItemProgress = unregisterItemProgress
+        registerItemProgress { [weak coordinator] id, fraction in
+            coordinator?.applyItemProgress(id: id, fraction: fraction)
+        }
 
         // 资源重载或退出选择模式会中断系统连续多选；先提交本地结果，不能让旧的
         // SwiftUI 选择集反向覆盖手势期间的视觉状态。
@@ -234,6 +243,8 @@ struct CameraAlbumGrid: UIViewRepresentable {
         var onColumnCountChange: ((Int) -> Void)?
         var onToggleDateGroup: ((Set<String>) -> Void)?
         var onPreview: ((CameraAlbumItem) -> Void)?
+        var unregisterItemProgress: (() -> Void)?
+        private var itemProgress: [String: Double] = [:]
         var lastScrollRequest = -1
         var lastScrollToAssetRequest = -1
         private var pinchStartColumns = 3
@@ -290,6 +301,19 @@ struct CameraAlbumGrid: UIViewRepresentable {
             cell.configure(item, selected: selected.contains(item.id), selectionMode: selectionMode,
                            thumbnailRevision: thumbnailRevision, cachedThumbnail: cachedThumbnail,
                            loadThumbnail: loadThumbnail)
+            cell.setTransferProgress(itemProgress[item.id])
+        }
+
+        /// 只刷新这一格的下载环，不触发布局或整表重绘。
+        func applyItemProgress(id: String, fraction: Double?) {
+            if let fraction {
+                itemProgress[id] = fraction
+            } else {
+                itemProgress[id] = nil
+            }
+            guard let indexPath = indexPathsByIdentifier[id],
+                  let cell = collectionView?.cellForItem(at: indexPath) as? Cell else { return }
+            cell.setTransferProgress(fraction)
         }
 
         func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt path: IndexPath) {
@@ -1233,6 +1257,7 @@ struct CameraAlbumGrid: UIViewRepresentable {
         private let livePhotoMark = UIImageView(image: UIImage(systemName: "livephoto"))
         let videoMark = UIImageView(image: UIImage(systemName: "video.fill"))
         let videoDurationLabel = UILabel()
+        private let transferRing = CameraAlbumTransferRing(style: .thumbnail)
         private var thumbnailTask: Task<Void, Never>?
         private var thumbnailRevision: Int?
         private var isSelectionMode = false
@@ -1294,6 +1319,10 @@ struct CameraAlbumGrid: UIViewRepresentable {
             videoDurationLabel.layer.shadowRadius = 2
             videoDurationLabel.layer.shadowOffset = .zero
             contentView.addSubview(videoDurationLabel)
+
+            transferRing.frame = bounds
+            transferRing.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            contentView.addSubview(transferRing)
         }
 
         required init?(coder: NSCoder) { fatalError() }
@@ -1310,6 +1339,7 @@ struct CameraAlbumGrid: UIViewRepresentable {
             )
             let liveX: CGFloat = rawPhotoMark.isHidden ? 4 : rawPhotoMark.frame.maxX + 4
             livePhotoMark.frame = CGRect(x: liveX, y: max(0, bounds.height - 26), width: 20, height: 20)
+            transferRing.frame = bounds
         }
 
         override func prepareForReuse() {
@@ -1317,6 +1347,7 @@ struct CameraAlbumGrid: UIViewRepresentable {
             cancelThumbnailLoad()
             representedAssetIdentifier = nil
             image.image = nil
+            setTransferProgress(nil)
         }
 
         func cancelThumbnailLoad() {
@@ -1355,6 +1386,17 @@ struct CameraAlbumGrid: UIViewRepresentable {
                 let thumbnail = await loadThumbnail(item)
                 guard !Task.isCancelled, let self, self.representedAssetIdentifier == item.id else { return }
                 if let thumbnail { self.image.image = thumbnail }
+            }
+        }
+
+        /// 在这一格缩略图上显示该文件的下载比例。
+        func setTransferProgress(_ fraction: Double?) {
+            transferRing.setFraction(fraction)
+            if let fraction {
+                let percent = Int((min(max(fraction, 0), 1) * 100).rounded())
+                accessibilityValue = String(localized: "album.saving.fraction \(String(percent))")
+            } else {
+                accessibilityValue = nil
             }
         }
 

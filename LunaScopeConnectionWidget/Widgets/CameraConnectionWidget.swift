@@ -12,29 +12,58 @@ struct CameraConnectionWidget: Widget {
             lockScreen(context)
         } dynamicIsland: { context in
             DynamicIsland {
-                // 左右等重图标，文案放底部全宽，避免展开态左右不对称。
+                // 平时左右各一个图标。保存时右边留空，状态说明放在底部。
                 DynamicIslandExpandedRegion(.leading) {
                     logoMark(size: 26)
                         .frame(width: 28, height: 28)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    statusGlyph(context, size: 18)
-                        .frame(width: 28, height: 28)
+                    // 保存时右边是进度圆环。下移一点，避开灵动岛上沿裁切。
+                    if context.state.transferResult != nil {
+                        finishedGlyph(context, size: 18)
+                            .frame(width: 28, height: 28)
+                    } else if let progress = savingProgress(context) {
+                        savingRing(progress, diameter: 34)
+                            .padding(.top, 10)
+                    } else {
+                        statusGlyph(context, size: 18)
+                            .frame(width: 28, height: 28)
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 3) {
-                        Text("activity.camera.title")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(accent)
-                        title(context)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.center)
-                        transferBar(context)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let finished = finishedText(context) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("activity.camera.savedTitle")
+                                    .font(.headline.weight(.bold))
+                                    .lineLimit(1)
+                                finished
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(2)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                        } else if savingProgress(context) != nil {
+                            savingStatus()
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            transferBar(context)
+                        } else {
+                            VStack(spacing: 3) {
+                                Text("activity.camera.title")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(accent)
+                                title(context)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 2)
+                    .padding(.horizontal, 2)
+                    .padding(.bottom, 8)
                 }
             } compactLeading: {
                 logoMark(size: 18)
@@ -48,30 +77,55 @@ struct CameraConnectionWidget: Widget {
         }
     }
 
-    /// 锁屏横幅：加高版，品牌与状态纵向排开，视觉更稳。
+    /// 锁屏横幅：加高版，品牌与状态纵向排开，视觉更稳。传输结束时再加高，作为单独提示。
     private func lockScreen(_ context: ActivityViewContext<CameraConnectionActivity>) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let finished = context.state.transferResult != nil
+        return VStack(alignment: .leading, spacing: finished ? 14 : 10) {
             HStack(alignment: .center, spacing: 12) {
                 logoMark(size: 40)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("activity.camera.title")
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(accent)
-                    title(context)
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.82))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    transferBar(context)
+                    if let finished = finishedText(context) {
+                        Text("activity.camera.savedTitle")
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        finished
+                            .font(.headline)
+                            .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if savingProgress(context) != nil {
+                        savingStatus()
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(1)
+                        transferBar(context)
+                    } else {
+                        title(context)
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.82))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 8)
-                statusGlyph(context, size: 22)
-                    .frame(width: 36, height: 36)
+                if context.state.transferResult != nil {
+                    finishedGlyph(context, size: 34)
+                        .frame(width: 48, height: 48)
+                } else if let progress = savingProgress(context) {
+                    savingRing(progress, diameter: 46)
+                } else {
+                    statusGlyph(context, size: 22)
+                        .frame(width: 36, height: 36)
+                }
             }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 20)
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: finished ? 148 : 96, alignment: .leading)
         .background {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(
@@ -114,9 +168,6 @@ struct CameraConnectionWidget: Widget {
     /// 链路仍在时（含后台 / 探活）显示已连接；传输中改为保存进度。
     private func title(_ context: ActivityViewContext<CameraConnectionActivity>) -> Text {
         if let progress = savingProgress(context) {
-            if let name = progress.name, !name.isEmpty {
-                return Text("activity.camera.savingItem \(name) \(String(progress.completed)) \(String(progress.total))")
-            }
             return Text("activity.camera.saving \(String(progress.completed)) \(String(progress.total))")
         }
         switch context.state.status {
@@ -132,25 +183,103 @@ struct CameraConnectionWidget: Widget {
         }
     }
 
-    /// 传输进度条。断线、录像和连拍时让路给那些状态。
+    /// 传输结束后的结果说明。
+    private func finishedText(_ context: ActivityViewContext<CameraConnectionActivity>) -> Text? {
+        guard let result = context.state.transferResult else { return nil }
+        let saved = context.state.transferCompleted ?? 0
+        let failed = context.state.transferFailed ?? 0
+        switch result {
+        case .saved: return Text("album.save.done \(String(saved))")
+        case .partial: return Text("album.savePartial \(String(saved)) \(String(failed))")
+        case .denied: return Text("activity.camera.savedDenied")
+        }
+    }
+
+    /// 完成提示用的勾或叹号，不再沿用下载图标。
+    private func finishedGlyph(
+        _ context: ActivityViewContext<CameraConnectionActivity>, size: CGFloat
+    ) -> some View {
+        let saved = context.state.transferResult == .saved
+        return Image(systemName: saved ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(saved ? accent : Color(red: 1, green: 0.59, blue: 0.52))
+            .accessibilityLabel(finishedText(context) ?? Text("activity.camera.savedTitle"))
+    }
+
+    /// 保存到相册的状态说明。
+    private func savingStatus() -> Text {
+        Text("activity.camera.savingStatus")
+    }
+
+    /// x/x 放在圆环里。圆环只走当前这一份，数字是已经完成的项数。
+    private func savingRing(
+        _ progress: (completed: Int, total: Int, name: String?, fileFraction: Double?),
+        diameter: CGFloat
+    ) -> some View {
+        let file = min(1, max(0, progress.fileFraction ?? 0))
+        return ZStack {
+            Circle()
+                .stroke(accent.opacity(0.28), lineWidth: 3)
+            Circle()
+                .trim(from: 0, to: file)
+                .stroke(accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Text("\(progress.completed)/\(progress.total)")
+                .font(.system(size: diameter * 0.28, weight: .bold).monospacedDigit())
+                .foregroundStyle(accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+        }
+        .frame(width: diameter, height: diameter)
+        .accessibilityLabel(Text("activity.camera.saving \(String(progress.completed)) \(String(progress.total))"))
+    }
+
+    /// 总进度条，右侧是整批任务的百分比。
     @ViewBuilder
     private func transferBar(_ context: ActivityViewContext<CameraConnectionActivity>) -> some View {
         if let progress = savingProgress(context), progress.total > 0 {
-            ProgressView(value: Double(progress.completed), total: Double(progress.total))
-                .tint(accent)
+            let fraction = overallFraction(progress)
+            HStack(spacing: 8) {
+                Capsule()
+                    .fill(accent.opacity(0.28))
+                    .frame(height: 5)
+                    .overlay(alignment: .leading) {
+                        Capsule()
+                            .fill(accent)
+                            .scaleEffect(x: fraction, y: 1, anchor: .leading)
+                    }
+                    .clipShape(Capsule())
+                Text(percentText(fraction))
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+            }
         }
     }
 
     private func savingProgress(
         _ context: ActivityViewContext<CameraConnectionActivity>
-    ) -> (completed: Int, total: Int, name: String?)? {
+    ) -> (completed: Int, total: Int, name: String?, fileFraction: Double?)? {
         switch context.state.status {
         case .disconnected, .recording, .continuous: return nil
         default: break
         }
         guard let completed = context.state.transferCompleted,
               let total = context.state.transferTotal, total > 0 else { return nil }
-        return (completed, total, context.state.transferName)
+        return (completed, total, context.state.transferName, context.state.transferFraction)
+    }
+
+    /// 已完成的项加上当前文件的下载比例，得到整批任务的进度。
+    private func overallFraction(
+        _ progress: (completed: Int, total: Int, name: String?, fileFraction: Double?)
+    ) -> Double {
+        let file = min(1, max(0, progress.fileFraction ?? 0))
+        return min(1, max(0, (Double(progress.completed) + file) / Double(progress.total)))
+    }
+
+    /// 总进度百分比，四舍五入到整数。
+    private func percentText(_ fraction: Double) -> String {
+        "\(Int((fraction * 100).rounded()))%"
     }
 
     /// 与控制台间隔文案一致：整分钟、整秒，或带小数的秒。
@@ -166,7 +295,9 @@ struct CameraConnectionWidget: Widget {
     }
 
     private func symbol(_ context: ActivityViewContext<CameraConnectionActivity>) -> String {
-        switch context.state.status {
+        if context.state.transferResult == .saved { return "checkmark.circle.fill" }
+        if context.state.transferResult != nil { return "exclamationmark.circle.fill" }
+        return switch context.state.status {
         case .recording: "record.circle"
         case .continuous: "timer"
         case .connected, .background, .verifying:
@@ -177,7 +308,9 @@ struct CameraConnectionWidget: Widget {
     }
 
     private func glyphColor(_ context: ActivityViewContext<CameraConnectionActivity>) -> Color {
-        switch context.state.status {
+        if context.state.transferResult == .saved { return accent }
+        if context.state.transferResult != nil { return Color(red: 1, green: 0.59, blue: 0.52) }
+        return switch context.state.status {
         case .recording, .continuous: .red
         case .disconnected: Color(red: 1, green: 0.59, blue: 0.52)
         case .connected, .background, .verifying: accent
@@ -186,7 +319,8 @@ struct CameraConnectionWidget: Widget {
     }
 
     private func pulses(_ context: ActivityViewContext<CameraConnectionActivity>) -> Bool {
-        switch context.state.status {
+        if context.state.transferResult != nil { return false }
+        return switch context.state.status {
         case .recording, .continuous, .connecting, .reconnecting: true
         case .connected, .background, .verifying: savingProgress(context) != nil
         default: false
