@@ -38,7 +38,9 @@ struct ParameterSaveView: View {
                             ForEach(camera.parameterSaveState.saves) { save in
                                 saveRow(save)
                             }
-                            .onMove(perform: camera.moveParameterSaves)
+                            .onMove { source, destination in
+                                Task { await camera.moveParameterSaves(from: source, to: destination) }
+                            }
                             .onDelete(perform: deleteSaves)
                         }
                     }
@@ -73,7 +75,8 @@ struct ParameterSaveView: View {
                 Button("common.cancel", role: .cancel) { renaming = nil }
                 Button("console.parameterSaves.rename") {
                     if let current = renaming?.name {
-                        camera.renameParameterSave(current, to: name)
+                        let renamed = name
+                        Task { await camera.renameParameterSave(current, to: renamed) }
                     }
                     renaming = nil
                 }
@@ -107,7 +110,12 @@ struct ParameterSaveView: View {
 
     /// 批量删除选中的参数保存。
     private func deleteSaves(at offsets: IndexSet) {
-        offsets.map { camera.parameterSaveState.saves[$0].name }.forEach(camera.deleteParameterSave)
+        let names = offsets.map { camera.parameterSaveState.saves[$0].name }
+        Task {
+            for name in names {
+                await camera.deleteParameterSave(name)
+            }
+        }
     }
 
     private func row(_ save: ParameterSave) -> some View {

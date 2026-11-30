@@ -64,9 +64,6 @@ final class CameraController {
         if isApplyingMode, let requested = selectedParameters[bank]?.exposureControlMode {
             return requested
         }
-        if mode == reportedMode, settingWrites.contains(where: { $0.coalesceKey == "parameterSave.readProfessional" }) {
-            return .basic
-        }
         return mode == reportedMode ? reportedParameters?.exposureControlMode : nil
     }
     var parameters: ConsoleParameters? {
@@ -1469,64 +1466,48 @@ final class CameraController {
             settings.continuousPhoto = nil
             settings.continuousInterval = nil
         }
-        if exposureControlMode == .basic, professionalPresetBanks[settings.mode]?.exposure == nil {
-            let snapshot = settings
-            let mode = snapshot.mode.native
-            enqueueSetting(String(localized: "console.error.parameterSaveSave"), coalesceKey: "parameterSave.readProfessional") {
-                controller, target, isCurrent in
-                let commands = try controller.commands(through: target)
-                let professional: ConsoleParameters
-                do {
-                    professional = try await commands.writeExposureControlMode(.professional, in: mode, isCurrent: isCurrent)
-                } catch {
-                    if isCurrent() {
-                        _ = try? await commands.writeExposureControlMode(.basic, in: mode, isCurrent: isCurrent)
-                    }
-                    throw error
-                }
-                let basic = try await commands.writeExposureControlMode(.basic, in: mode, isCurrent: isCurrent)
-                guard isCurrent() else { throw CancellationError() }
-                controller.acceptReported(basic)
-                guard professional.exposure != nil else { throw ControlError.readbackMismatch }
-                controller.professionalPresetBanks[snapshot.mode] = professional
-                var save = snapshot
-                save.useProfessionalSettings(from: professional)
-                try controller.persistParameterSave(name: name, settings: save, profile: cameraProfile)
+        // A 档界面只有曝光补偿，不把手动曝光、白平衡、测光和画面项写进参数保存。
+        if exposureControlMode == .basic {
+            settings.exposureControlMode = .basic
+            settings.clearProfessionalOverrides()
+            settings.autofocus = nil
+            settings.color = nil
+            settings.breathingCompensation = nil
+            settings.contrast = nil
+            settings.saturation = nil
+            settings.sharpness = nil
+        }
+        Task {
+            do {
+                try await self.persistParameterSave(name: name, settings: settings, profile: cameraProfile)
+            } catch {
+                self.report(String(localized: "console.error.parameterSaveSave"), error: error)
             }
-            return
-        }
-        if exposureControlMode == .basic, let professional = professionalPresetBanks[settings.mode] {
-            settings.useProfessionalSettings(from: professional)
-        }
-        settings.exposureControlMode = .professional
-        do {
-            try persistParameterSave(name: name, settings: settings, profile: cameraProfile)
-        } catch {
-            report(String(localized: "console.error.parameterSaveSave"), error: error)
         }
     }
 
-    /// 落盘通用拍摄字段，不记录机型。
-    private func persistParameterSave(name: String, settings: ConsoleParameters, profile: ConsoleCameraProfile) throws {
+    /// 落盘通用拍摄字段，不记录机型。文件写入不占主线程，避免第一次建文件时卡住界面。
+    private func persistParameterSave(name: String, settings: ConsoleParameters, profile: ConsoleCameraProfile) async throws {
         let saved = settings.restorable(for: profile, firmware: firmware)
         let save = ParameterSave(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             savedAt: .now, parameters: saved)
         var next = parameterSaveState
         next.saves.insert(save, at: 0)
-        try saveParameterSaveState(next, notice: String(localized: "console.notice.parameterSaveSaved"))
+        try await saveParameterSaveState(next, notice: String(localized: "console.notice.parameterSaveSaved"))
     }
 
     /// 按名称删除一条参数保存。
-    func deleteParameterSave(_ name: String) {
+    func deleteParameterSave(_ name: String) async {
         var next = parameterSaveState
         next.saves.removeAll { $0.name == name }
-        do { try persistParameterSaveState(next) }
+        parameterSaveState = next
+        do { try await persistParameterSaveState(next) }
         catch { report(String(localized: "console.error.parameterSaveDelete"), error: error) }
     }
 
     /// 按原名称重命名（可留空；空名落盘为「拍摄参数-当前时间」）。
-    func renameParameterSave(_ name: String, to newName: String) {
+    func renameParameterSave(_ name: String, to newName: String) async {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         var next = parameterSaveState
         guard let index = next.saves.firstIndex(where: { $0.name == name }) else { return }
@@ -1534,12 +1515,13 @@ final class CameraController {
         guard old.name != trimmed else { return }
         next.saves[index] = ParameterSave(
             name: trimmed, savedAt: old.savedAt, parameters: old.parameters)
-        do { try persistParameterSaveState(next) }
+        parameterSaveState = next
+        do { try await persistParameterSaveState(next) }
         catch { report(String(localized: "console.error.parameterSaveSave"), error: error) }
     }
 
     /// 拖动调整参数保存顺序并持久化。
-    func moveParameterSaves(from source: IndexSet, to destination: Int) {
+    func moveParameterSaves(from source: IndexSet, to destination: Int) async {
         var next = parameterSaveState
         var saves = next.saves
         let moving = source.sorted().map { saves[$0] }
@@ -1549,7 +1531,8 @@ final class CameraController {
         let insertAt = destination - source.filter { $0 < destination }.count
         saves.insert(contentsOf: moving, at: insertAt)
         next.saves = saves
-        do { try persistParameterSaveState(next) }
+        parameterSaveState = next
+        do { try await persistParameterSaveState(next) }
         catch { report(String(localized: "console.error.parameterSaveSave"), error: error) }
     }
 
@@ -1892,7 +1875,7 @@ final class CameraController {
             }
             var next = self.parameterSaveState
             next.lastPosition = position
-            try self.saveParameterSaveState(next, notice: String(localized: "console.notice.gimbalSaved"))
+            try await self.saveParameterSaveState(next, notice: String(localized: "console.notice.gimbalSaved"))
         }
     }
 
@@ -1989,15 +1972,25 @@ final class CameraController {
         adoptParameterSaveState(Self.loadParameterSaveState(from: parameterSaveStore))
     }
 
-    private func saveParameterSaveState(_ next: ParameterSaveState, notice text: String) throws {
-        try persistParameterSaveState(next)
+    private func saveParameterSaveState(_ next: ParameterSaveState, notice text: String) async throws {
+        try await persistParameterSaveState(next)
         showNotice(text)
     }
 
-    /// 落盘后重载，保证展示名与 JSON 文件名一致。
-    private func persistParameterSaveState(_ next: ParameterSaveState) throws {
-        try parameterSaveStore.save(next)
-        parameterSaveState = try parameterSaveStore.load()
+    /// 落盘后重载，保证展示名与 JSON 文件名一致。协调文件不在主线程上等待。
+    private func persistParameterSaveState(_ next: ParameterSaveState) async throws {
+        let store = parameterSaveStore
+        let loaded = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<ParameterSaveState, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try store.save(next)
+                    continuation.resume(returning: try store.load())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+        parameterSaveState = loaded
     }
 
     /// 用磁盘上的记忆覆盖内存态，并同步连拍相关偏好。
@@ -2082,8 +2075,10 @@ final class CameraController {
         next.continuousInterval = continuousInterval
         next.continuousGimbalReturn = continuousGimbalReturn
         guard next != parameterSaveState else { return }
-        do { try persistParameterSaveState(next) }
-        catch { AppLog.error(error, context: "console.parameterSaves.continuous") }
+        Task {
+            do { try await self.persistParameterSaveState(next) }
+            catch { AppLog.error(error, context: "console.parameterSaves.continuous") }
+        }
     }
 
     private func adoptMode(_ mode: LunaShootingMode) {

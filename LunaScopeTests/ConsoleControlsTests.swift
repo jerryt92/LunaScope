@@ -119,7 +119,7 @@ final class ConsoleControlsTests: XCTestCase {
     }
 
     @MainActor
-    func testParameterSaveStoreRoundTripsMultipleNamedSetsAndOnlyTheLatestPosition() throws {
+    func testParameterSaveStoreRoundTripsMultipleNamedSetsAndOnlyTheLatestPosition() async throws {
         let (store, _) = try makeParameterSaveStore()
         let cameraID = UUID()
         var video = ConsoleParameters(mode: .video)
@@ -143,7 +143,7 @@ final class ConsoleControlsTests: XCTestCase {
         XCTAssertEqual(controller.parameterSaveState.saves.map(\.name), ["Photo", "Video"])
         XCTAssertEqual(controller.parameterSaveState.saves.map(\.parameters.mode), [.photo, .video])
         XCTAssertEqual(controller.parameterSaveState.saves.map(\.parameters.format), [33, 24])
-        controller.deleteParameterSave(first.name)
+        await controller.deleteParameterSave(first.name)
         let reopened = try store.load()
         XCTAssertEqual(reopened.saves.map(\.id), [second.id])
         XCTAssertEqual(reopened.saves.first?.name, "Photo")
@@ -151,13 +151,13 @@ final class ConsoleControlsTests: XCTestCase {
     }
 
     @MainActor
-    func testMoveParameterSavesPersistsReorderedList() throws {
+    func testMoveParameterSavesPersistsReorderedList() async throws {
         let (store, _) = try makeParameterSaveStore()
         let first = ParameterSave(name: "A", savedAt: .now, parameters: ConsoleParameters(mode: .video))
         let second = ParameterSave(name: "B", savedAt: .now, parameters: ConsoleParameters(mode: .photo))
         try store.save(.init(saves: [first, second]))
         let controller = CameraController(parameterSaveStore: store)
-        controller.moveParameterSaves(from: IndexSet(integer: 0), to: 2)
+        await controller.moveParameterSaves(from: IndexSet(integer: 0), to: 2)
         XCTAssertEqual(controller.parameterSaveState.saves.map(\.id), [second.id, first.id])
         XCTAssertEqual(try store.load().saves.map(\.id), [second.id, first.id])
     }
@@ -323,16 +323,16 @@ final class ConsoleControlsTests: XCTestCase {
     }
 
     @MainActor
-    func testRenameParameterSavePersistsNewName() throws {
+    func testRenameParameterSavePersistsNewName() async throws {
         let (store, _) = try makeParameterSaveStore()
         let save = ParameterSave(name: "旧名", savedAt: .now, parameters: ConsoleParameters(mode: .video))
         try store.save(.init(saves: [save]))
         let controller = CameraController(parameterSaveStore: store)
-        controller.renameParameterSave("旧名", to: "  夜景  ")
+        await controller.renameParameterSave("旧名", to: "  夜景  ")
         XCTAssertEqual(controller.parameterSaveState.saves.first?.name, "夜景")
         XCTAssertEqual(try store.load().saves.first?.name, "夜景")
         // 空名落盘为「拍摄参数-yyyyMMddHHmmss」（名字来自文件名，不能为空）。
-        controller.renameParameterSave("夜景", to: "   ")
+        await controller.renameParameterSave("夜景", to: "   ")
         let stamped = try XCTUnwrap(store.load().saves.first?.name)
         let prefix = String(localized: "console.parameterSaves.defaultName") + "-"
         XCTAssertTrue(stamped.hasPrefix(prefix), stamped)
