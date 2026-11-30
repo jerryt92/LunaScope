@@ -357,6 +357,8 @@
 
 "console.parameterSaves.iCloudUnavailable.title" = "iCloud Unavailable";
 
+"console.parameterSaves.defaultName" = "Shooting Parameters";
+
 "console.parameterSaves.name" = "Optional name";
 
 "console.parameterSaves.nameTitle" = "Name this save";

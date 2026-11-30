@@ -192,21 +192,6 @@ enum LunaWiFi {
             "%@ wifi: ioctl alias \(screenAddress) on \(name) rc=%d held=%@ addrs=%@ dhcp=%@",
             logPrefix, result, holdsScreenAddress ? "yes" : "no", cameraAddresses.joined(separator: ","),
             dhcpNote)
-        let payload: [String: Any] = [
-            "utc": ISO8601DateFormatter().string(from: Date()),
-            "interface": name,
-            "mac": (cameraMAC ?? []).map { String(format: "%02x", $0) }.joined(separator: ":"),
-            "dhcp": dhcpNote,
-            "ioctl": result,
-            "held": holdsScreenAddress,
-            "addresses": cameraAddresses,
-        ]
-        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]),
-            let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
-                .appendingPathComponent("dhcp-claim.json")
-        {
-            try? data.write(to: url, options: .atomic)
-        }
         return holdsScreenAddress
     }
     /// The camera only ever invites the detachable screen's address, so a client

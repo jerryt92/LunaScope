@@ -331,9 +331,9 @@ final class ConsoleControlsTests: XCTestCase {
         controller.renameParameterSave("旧名", to: "  夜景  ")
         XCTAssertEqual(controller.parameterSaveState.saves.first?.name, "夜景")
         XCTAssertEqual(try store.load().saves.first?.name, "夜景")
-        // 空名落盘为唯一文件名 Save（名字来自文件名，不能为空）。
+        // 空名落盘为当前语言的「拍摄参数」（名字来自文件名，不能为空）。
         controller.renameParameterSave("夜景", to: "   ")
-        XCTAssertEqual(try store.load().saves.first?.name, "Save")
+        XCTAssertEqual(try store.load().saves.first?.name, String(localized: "console.parameterSaves.defaultName"))
     }
 
     @MainActor

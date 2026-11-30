@@ -285,12 +285,13 @@ final class ParameterSaveStore {
         }
     }
 
-    /// 为每条分配不冲突的文件名；空名用固定英文占位（文件名不本地化）。
+    /// 为每条分配不冲突的文件名；空名用当前语言的「拍摄参数」。
     private func uniqueFileNames(for saves: [ParameterSave]) -> [String] {
+        let fallback = String(localized: "console.parameterSaves.defaultName")
         var used = Set<String>()
         return saves.map { item in
             var base = sanitizedFileName(item.name)
-            if base.isEmpty { base = "Save" }
+            if base.isEmpty { base = fallback }
             var candidate = base
             var suffix = 2
             while used.contains(candidate.lowercased()) {

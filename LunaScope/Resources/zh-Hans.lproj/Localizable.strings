@@ -357,6 +357,8 @@
 
 "console.parameterSaves.iCloudUnavailable.title" = "iCloud 不可用";
 
+"console.parameterSaves.defaultName" = "拍摄参数";
+
 "console.parameterSaves.name" = "名称（可留空）";
 
 "console.parameterSaves.nameTitle" = "命名参数保存";
