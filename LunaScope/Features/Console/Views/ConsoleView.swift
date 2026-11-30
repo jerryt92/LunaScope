@@ -13,7 +13,7 @@ struct ConsoleView: View {
     @State private var fullScreen = false
     @State private var fullScreenControlsVisible = true
     @State private var displaysPreview = false
-    @State private var showsPresets = false
+    @State private var showsParameterSaves = false
     @State private var customIntervalDraft = ""
     @State private var customIntervalUnit = ConsoleShootInterval.Unit.seconds
     @State private var showsCustomInterval = false
@@ -67,7 +67,7 @@ struct ConsoleView: View {
             camera.pictureInPicture.cancelPendingStart()
             camera.releaseGimbal()
         }
-        .sheet(isPresented: $showsPresets) { ConsolePresetView(camera: camera) }
+        .sheet(isPresented: $showsParameterSaves) { ParameterSaveView(camera: camera) }
         .sheet(isPresented: $showsCustomInterval) {
             NavigationStack {
                 Form {
@@ -99,6 +99,14 @@ struct ConsoleView: View {
             .presentationDetents([.medium])
             .tint(Palette.accent)
             .modifier(KeyboardDoneBar())
+        }
+        .alert("console.parameterSaves.unsupported.title", isPresented: Binding(
+            get: { camera.parameterSaveSkippedMessage != nil },
+            set: { if !$0 { camera.dismissParameterSaveSkippedMessage() } }
+        )) {
+            Button("common.close", role: .cancel) {}
+        } message: {
+            Text(camera.parameterSaveSkippedMessage ?? "")
         }
         .alert("console.preview.pipFailed", isPresented: Binding(
             get: { camera.pictureInPicture.startError != nil },
@@ -694,7 +702,7 @@ struct ConsoleView: View {
 
     /// 顶部配置栏槽位。手动面板里已有的项不再排到外面；全景没有手动面板，对焦留在这里。
     private enum ParameterSlot: Hashable {
-        case mode, interval, format(ConsoleFormatControl), exposure, focus, presets
+        case mode, interval, format(ConsoleFormatControl), exposure, focus, parameterSaves
     }
 
     private var parameterSlots: [ParameterSlot] {
@@ -706,7 +714,7 @@ struct ConsoleView: View {
         } else {
             slots.append(.exposure)
         }
-        slots.append(.presets)
+        slots.append(.parameterSaves)
         return slots
     }
 
@@ -765,23 +773,23 @@ struct ConsoleView: View {
         case .format(let control): ConsoleFormatControls(camera: camera, control: control)
         case .exposure: ConsoleExposureControls(camera: camera) { shutterButton }
         case .focus: focusMenu
-        case .presets: presetsEntry
+        case .parameterSaves: parameterSavesEntry
         }
     }
 
-    /// 参数记忆入口，样式与顶部配置项一致。
-    private var presetsEntry: some View {
-        let count = camera.memory.presets.count
-        return Button { showsPresets = true } label: {
+    /// 参数保存入口，样式与顶部配置项一致。
+    private var parameterSavesEntry: some View {
+        let count = camera.parameterSaveState.saves.count
+        return Button { showsParameterSaves = true } label: {
             ConsoleMenuLabel(
-                title: "console.presets.title",
+                title: "console.parameterSaves.title",
                 value: count > 0
-                    ? String(format: String(localized: "console.presets.countFormat"), locale: .current, Int64(count))
+                    ? String(format: String(localized: "console.parameterSaves.countFormat"), locale: .current, Int64(count))
                     : nil
             )
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("console.presets.open")
+        .accessibilityIdentifier("console.parameterSaves.open")
     }
 
     private var shootingModeMenu: some View {

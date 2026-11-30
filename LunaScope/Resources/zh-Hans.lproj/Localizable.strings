@@ -160,11 +160,11 @@
 
 "console.error.photo" = "拍照失败";
 
-"console.error.presetApply" = "未能完整套用预设，已改用相机当前参数";
+"console.error.parameterSaveApply" = "未能完整套用预设，已改用相机当前参数";
 
-"console.error.presetDelete" = "无法删除参数预设";
+"console.error.parameterSaveDelete" = "无法删除参数保存";
 
-"console.error.presetSave" = "无法保存参数预设";
+"console.error.parameterSaveSave" = "无法保存参数";
 
 "console.error.preview" = "无法恢复预览";
 
@@ -327,9 +327,9 @@
 
 "console.notice.noCamera" = "未找到受支持的 Luna 相机。请唤醒相机，开启蓝牙并靠近后重试。";
 
-"console.notice.presetApplied" = "参数预设已套用。";
+"console.notice.parameterSaveApplied" = "参数保存已套用。";
 
-"console.notice.presetSaved" = "参数预设已保存。";
+"console.notice.parameterSaveSaved" = "参数已保存。";
 
 "console.notice.reconnected" = "已重新连接相机。";
 
@@ -343,27 +343,75 @@
 
 "console.battery.charging %@" = "充电中 · %@";
 
-"console.presets.countFormat" = "共 %lld 项";
+"console.parameterSaves.countFormat" = "共 %lld 项";
 
-"console.presets.delete" = "删除";
+"console.parameterSaves.delete" = "删除";
 
-"console.presets.detail" = "点击预设后关闭并按序套用；长按可重命名，拖动手柄可调整顺序，点左侧可删除。";
+"console.parameterSaves.detail" = "点一项即可套用。也可在「文件」中复制 JSON 到本目录，下次打开会自动出现。长按重命名，拖动排序。";
 
-"console.presets.empty" = "暂无参数预设";
+"console.parameterSaves.empty" = "暂无参数保存";
 
-"console.presets.formatCode %lld" = "规格 %lld";
+"console.parameterSaves.formatCode %lld" = "规格 %lld";
 
-"console.presets.name" = "名称（可留空）";
+"console.parameterSaves.iCloudUnavailable.detail" = "请登录 iCloud 并为 LunaScope 打开 iCloud Drive，或在设置中关闭「参数保存与 iCloud 同步」。";
 
-"console.presets.nameTitle" = "命名参数预设";
+"console.parameterSaves.iCloudUnavailable.title" = "iCloud 不可用";
 
-"console.presets.rename" = "重命名";
+"console.parameterSaves.name" = "名称（可留空）";
 
-"console.presets.renameTitle" = "重命名参数预设";
+"console.parameterSaves.nameTitle" = "命名参数保存";
 
-"console.presets.save" = "保存当前参数";
+"console.parameterSaves.rename" = "重命名";
 
-"console.presets.title" = "参数记忆";
+"console.parameterSaves.renameTitle" = "重命名参数保存";
+
+"console.parameterSaves.save" = "保存当前参数";
+
+"console.parameterSaves.title" = "参数保存";
+
+"console.parameterSaves.unsupported.title" = "部分参数未套用";
+
+"console.parameterSaves.unsupported.message" = "当前相机不支持：%@。这些项保持不变。";
+
+"console.parameterSaves.field.mode" = "拍摄模式";
+
+"console.parameterSaves.field.format" = "规格";
+
+"console.parameterSaves.field.iso" = "ISO";
+
+"console.parameterSaves.field.shutter" = "快门";
+
+"console.parameterSaves.field.isoLimit" = "ISO 上限";
+
+"console.parameterSaves.field.exposure" = "曝光";
+
+"console.parameterSaves.field.exposureMode" = "曝光模式";
+
+"console.parameterSaves.field.exposureBias" = "曝光补偿";
+
+"console.parameterSaves.field.metering" = "测光";
+
+"console.parameterSaves.field.whiteBalance" = "白平衡";
+
+"console.parameterSaves.field.autofocus" = "对焦";
+
+"console.parameterSaves.field.color" = "色彩";
+
+"console.parameterSaves.field.breathingCompensation" = "呼吸补偿";
+
+"console.parameterSaves.field.contrast" = "对比度";
+
+"console.parameterSaves.field.saturation" = "饱和度";
+
+"console.parameterSaves.field.sharpness" = "锐度";
+
+"console.parameterSaves.field.zoom" = "变焦";
+
+"console.parameterSaves.field.raw" = "RAW";
+
+"console.parameterSaves.field.livePhoto" = "实况";
+
+"console.parameterSaves.field.continuousPhoto" = "连拍";
 
 "console.preview.cancelTracking" = "停止追踪";
 
@@ -578,13 +626,19 @@
 
 "settings.diagnostics.title" = "诊断日志";
 
+"settings.navTitle" = "设置";
+
+"settings.parameterSaves.iCloudSync" = "参数保存与 iCloud 同步";
+
+"settings.parameterSaves.iCloudSync.footer" = "关闭时保存在本机「文件」；开启后改存到 iCloud Drive。iCloud 不可用时列表为空。";
+
 "settings.restoreDefaults" = "恢复默认设置";
 
 "settings.restoreDefaults.confirm" = "恢复";
 
-"settings.restoreDefaults.detail" = "将失败重试次数与等待确认超时恢复为默认值。不影响诊断日志。";
+"settings.restoreDefaults.detail" = "将失败重试次数、等待确认超时与参数保存 iCloud 同步恢复为默认值。不影响诊断日志和已保存的参数。";
 
-"settings.restoreDefaults.message" = "失败重试次数与等待确认超时将恢复为默认值。";
+"settings.restoreDefaults.message" = "失败重试次数、等待确认超时与参数保存 iCloud 同步将恢复为默认值。";
 
 "settings.licenses.apache" = "Apache 许可证 2.0";
 

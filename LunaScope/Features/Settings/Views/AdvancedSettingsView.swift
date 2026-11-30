@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct AdvancedSettingsView: View {
+    @EnvironmentObject private var appSettings: AppSettings
     @AppStorage(ConsoleCommandPreferences.retryLimitKey) private var retryLimit =
         ConsoleCommandPreferences.defaultRetryLimit
     @AppStorage(ConsoleCommandPreferences.confirmTimeoutKey) private var confirmTimeoutSeconds =
@@ -86,9 +87,10 @@ struct AdvancedSettingsView: View {
         }
     }
 
-    /// 恢复参数下发偏好，并同步本页 @AppStorage 回显。
+    /// 恢复参数下发偏好与参数保存 iCloud 开关，并同步本页 @AppStorage 回显。
     private func restoreDefaults() {
         ConsoleCommandPreferences.restoreDefaults()
+        appSettings.restoreDefaults()
         retryLimit = ConsoleCommandPreferences.defaultRetryLimit
         confirmTimeoutSeconds = ConsoleCommandPreferences.defaultConfirmTimeoutSeconds
     }

@@ -5,6 +5,7 @@ struct RootView: View {
     private enum RootTab: String, Hashable { case connection, shooting, album, settings }
 
     let camera: CameraController
+    @StateObject private var appSettings = AppSettings()
     @State private var tab: RootTab = .connection
     @State private var isShowingAnnouncement = false
     @Environment(\.scenePhase) private var scenePhase
@@ -36,6 +37,7 @@ struct RootView: View {
             .tag(RootTab.album)
 
             SettingsView { isShowingAnnouncement = true }
+                .environmentObject(appSettings)
                 .environment(\.horizontalSizeClass, sizeClass)
                 .tabItem { Label("tab.settings", systemImage: "gearshape") }
                 .tag(RootTab.settings)
@@ -58,6 +60,9 @@ struct RootView: View {
         }
         .onChange(of: camera.previewRestoreRequest) { _, request in
             if request != nil { tab = .shooting }
+        }
+        .onChange(of: appSettings.parameterSavesUseICloud) { _, enabled in
+            camera.configureParameterSavesICloud(enabled)
         }
     }
 

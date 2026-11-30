@@ -11,6 +11,20 @@ final class ConsoleControlsTests: XCTestCase {
         try XCTUnwrap(ConsoleCameraProfile.matching("Insta360 Luna Ultra"))
     }
 
+    /// 测试用临时目录 + 隔离 UserDefaults；参数保存进目录，会话态进 suite。
+    private func makeParameterSaveStore() throws -> (store: ParameterSaveStore, directory: URL) {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ParameterSaveTests." + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let suite = "ParameterSaveTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: directory)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        return (ParameterSaveStore(directory: directory, defaults: defaults), directory)
+    }
+
     /// 画面项的模式归属和恢复默认值都来自机型 JSON。
     @MainActor
     func testImageControlsDeclareModeMembershipAndDefaults() throws {
@@ -105,11 +119,8 @@ final class ConsoleControlsTests: XCTestCase {
     }
 
     @MainActor
-    func testPresetStoreRoundTripsMultipleNamedSetsAndOnlyTheLatestPosition() throws {
-        let suite = "ConsoleControlsTests." + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = ConsoleMemoryStore(defaults: defaults)
+    func testParameterSaveStoreRoundTripsMultipleNamedSetsAndOnlyTheLatestPosition() throws {
+        let (store, _) = try makeParameterSaveStore()
         let cameraID = UUID()
         var video = ConsoleParameters(mode: .video)
         video.format = 24
@@ -117,40 +128,42 @@ final class ConsoleControlsTests: XCTestCase {
         var photo = ConsoleParameters(mode: .photo)
         photo.format = 33
         photo.whiteBalance = 5600
-        let first = ConsoleMemory.Preset(id: UUID(), name: "Video", savedAt: .now, parameters: video)
-        let second = ConsoleMemory.Preset(id: UUID(), name: "Photo", savedAt: .now, parameters: photo)
+        let first = ParameterSave(name: "Video", savedAt: .now, parameters: video)
+        let second = ParameterSave(name: "Photo", savedAt: .now, parameters: photo)
         let a = try XCTUnwrap(ConsoleGimbalPosition(cameraID: cameraID, yaw: 20, pitch: -10))
         let b = try XCTUnwrap(ConsoleGimbalPosition(cameraID: cameraID, yaw: -178, pitch: 15, isFlipped: true))
 
-        try store.save(.init(lastPosition: a, presets: [first]))
+        try store.save(.init(lastPosition: a, saves: [first]))
         XCTAssertNil(try store.load().lastPosition?.isFlipped)
-        try store.save(.init(lastPosition: b, presets: [second, first]))
-        let controller = CameraController(memoryStore: store)
-        XCTAssertEqual(controller.memory.lastPosition, b)
-        XCTAssertEqual(controller.memory.presets, [second, first])
-        controller.deletePreset(first.id)
+        try store.save(.init(lastPosition: b, saves: [second, first]))
+        let controller = CameraController(parameterSaveStore: store)
+        XCTAssertEqual(controller.parameterSaveState.lastPosition, b)
+        // 不整表 Equatable：JSON 往返后 Double/Date 可能有二进制误差。
+        XCTAssertEqual(controller.parameterSaveState.saves.map(\.id), [second.id, first.id])
+        XCTAssertEqual(controller.parameterSaveState.saves.map(\.name), ["Photo", "Video"])
+        XCTAssertEqual(controller.parameterSaveState.saves.map(\.parameters.mode), [.photo, .video])
+        XCTAssertEqual(controller.parameterSaveState.saves.map(\.parameters.format), [33, 24])
+        controller.deleteParameterSave(first.name)
         let reopened = try store.load()
-        XCTAssertEqual(reopened.presets, [second])
+        XCTAssertEqual(reopened.saves.map(\.id), [second.id])
+        XCTAssertEqual(reopened.saves.first?.name, "Photo")
         XCTAssertEqual(reopened.lastPosition, b)
     }
 
     @MainActor
-    func testMovePresetsPersistsReorderedList() throws {
-        let suite = "ConsoleControlsTests.move." + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = ConsoleMemoryStore(defaults: defaults)
-        let first = ConsoleMemory.Preset(id: UUID(), name: "A", savedAt: .now, parameters: ConsoleParameters(mode: .video))
-        let second = ConsoleMemory.Preset(id: UUID(), name: "B", savedAt: .now, parameters: ConsoleParameters(mode: .photo))
-        try store.save(.init(presets: [first, second]))
-        let controller = CameraController(memoryStore: store)
-        controller.movePresets(from: IndexSet(integer: 0), to: 2)
-        XCTAssertEqual(controller.memory.presets.map(\.id), [second.id, first.id])
-        XCTAssertEqual(try store.load().presets.map(\.id), [second.id, first.id])
+    func testMoveParameterSavesPersistsReorderedList() throws {
+        let (store, _) = try makeParameterSaveStore()
+        let first = ParameterSave(name: "A", savedAt: .now, parameters: ConsoleParameters(mode: .video))
+        let second = ParameterSave(name: "B", savedAt: .now, parameters: ConsoleParameters(mode: .photo))
+        try store.save(.init(saves: [first, second]))
+        let controller = CameraController(parameterSaveStore: store)
+        controller.moveParameterSaves(from: IndexSet(integer: 0), to: 2)
+        XCTAssertEqual(controller.parameterSaveState.saves.map(\.id), [second.id, first.id])
+        XCTAssertEqual(try store.load().saves.map(\.id), [second.id, first.id])
     }
 
     @MainActor
-    func testPresetDetailSummaryIncludesExposureWhiteBalanceAndFrameRate() throws {
+    func testParameterSaveDetailSummaryIncludesExposureWhiteBalanceAndFrameRate() throws {
         let profile = try ultraProfile()
         let videoCode = try XCTUnwrap(profile.video(for: .video).first?.rawValue)
         var video = ConsoleParameters(mode: .video)
@@ -205,30 +218,22 @@ final class ConsoleControlsTests: XCTestCase {
     }
 
     @MainActor
-    func testContinuousPhotoPresetRoundTripsThroughMemoryStore() throws {
-        let suite = "ConsoleControlsTests.continuousPreset." + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = ConsoleMemoryStore(defaults: defaults)
+    func testContinuousPhotoParameterSaveRoundTripsThroughStore() throws {
+        let (store, _) = try makeParameterSaveStore()
         var photo = ConsoleParameters(mode: .photo)
         photo.format = 34
         photo.continuousPhoto = true
         photo.continuousInterval = ConsoleShootInterval(selection: .preset(10))
-        let preset = ConsoleMemory.Preset(id: UUID(), name: "连拍", savedAt: .now, parameters: photo)
-        try store.save(.init(presets: [preset]))
-        let loaded = try XCTUnwrap(store.load().presets.first)
+        let save = ParameterSave(name: "连拍", savedAt: .now, parameters: photo)
+        try store.save(.init(saves: [save]))
+        let loaded = try XCTUnwrap(store.load().saves.first)
         XCTAssertEqual(loaded.parameters.continuousPhoto, true)
         XCTAssertEqual(loaded.parameters.continuousInterval?.seconds, 10)
     }
 
     @MainActor
-    func testContinuousPreferenceDecodesWhenMissingFromOlderMemory() throws {
-        let suite = "ConsoleControlsTests.continuousPreference." + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = ConsoleMemoryStore(defaults: defaults)
-        let legacy = try JSONEncoder().encode(LegacyConsoleMemory(presets: []))
-        defaults.set(legacy, forKey: "feature.console.memory")
+    func testContinuousPreferenceDefaultsWhenSessionStateOmitsFields() throws {
+        let (store, directory) = try makeParameterSaveStore()
         let loaded = try store.load()
         XCTAssertFalse(loaded.continuousPhoto)
         XCTAssertNil(loaded.continuousInterval)
@@ -246,22 +251,89 @@ final class ConsoleControlsTests: XCTestCase {
         XCTAssertEqual(restored.continuousInterval?.seconds, 30)
         XCTAssertFalse(restored.continuousGimbalReturn)
         XCTAssertEqual(restored.lastPosition, remembered)
+        let leftover = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        XCTAssertTrue(leftover.isEmpty, "会话态不应写入「文件」目录")
     }
 
     @MainActor
-    func testRenamePresetPersistsNewName() throws {
-        let suite = "ConsoleControlsTests.rename." + UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let store = ConsoleMemoryStore(defaults: defaults)
-        let preset = ConsoleMemory.Preset(id: UUID(), name: "旧名", savedAt: .now, parameters: ConsoleParameters(mode: .video))
-        try store.save(.init(presets: [preset]))
-        let controller = CameraController(memoryStore: store)
-        controller.renamePreset(preset.id, name: "  夜景  ")
-        XCTAssertEqual(controller.memory.presets.first?.name, "夜景")
-        XCTAssertEqual(try store.load().presets.first?.name, "夜景")
-        controller.renamePreset(preset.id, name: "   ")
-        XCTAssertEqual(try store.load().presets.first?.name, "")
+    func testLoadHealsStaleSaveOrderEntries() throws {
+        let (store, directory) = try makeParameterSaveStore()
+        let keep = ParameterSave(
+            name: "Keep", savedAt: .now, parameters: ConsoleParameters(mode: .video)
+        )
+        let gone = ParameterSave(
+            name: "Gone", savedAt: .now, parameters: ConsoleParameters(mode: .photo)
+        )
+        try store.save(.init(saves: [keep, gone]))
+        // 模拟在「文件」里删掉 Gone.json，会话态名单仍含失效名字。
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("Gone.json"))
+        let loaded = try store.load()
+        XCTAssertEqual(loaded.saves.map(\.id), [keep.id])
+        XCTAssertEqual(try store.load().saves.map(\.id), [keep.id])
+    }
+
+    @MainActor
+    func testParameterSavePersistsAsNamedJSONFile() throws {
+        let (store, directory) = try makeParameterSaveStore()
+        let save = ParameterSave(
+            name: "夜景", savedAt: .now, parameters: ConsoleParameters(mode: .video)
+        )
+        try store.save(.init(saves: [save]))
+        let file = directory.appendingPathComponent("夜景.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        let data = try Data(contentsOf: file)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(json["name"], "名称只来自文件名，不应写入 JSON")
+        XCTAssertNil(json["id"], "参数保存不使用 ID")
+        XCTAssertNil(json["profileID"], "参数保存不绑定机型")
+        XCTAssertEqual(try store.load().saves.first?.name, "夜景")
+    }
+
+    /// 换机型时仍套用通用字段；不支持的快门和变焦单独跳过。
+    @MainActor
+    func testParameterSaveKeepsSharedFieldsAndSkipsUnsupportedOnes() throws {
+        let pro = try XCTUnwrap(ConsoleCameraProfile.matching("Insta360 Luna Pro"))
+        var video = ConsoleParameters(mode: .video)
+        video.exposureControlMode = .professional
+        video.exposure = .init(program: .manual, iso: 800, shutter: 30)
+        video.whiteBalance = 5600
+        video.zoom = 12
+        let plan = video.adapting(to: pro)
+        XCTAssertEqual(plan.settings.exposure?.iso, 800)
+        XCTAssertNil(plan.settings.exposure?.shutter)
+        XCTAssertEqual(plan.settings.whiteBalance, 5600)
+        XCTAssertNil(plan.settings.zoom)
+        XCTAssertTrue(plan.skipped.contains(String(localized: "console.parameterSaves.field.shutter")))
+        XCTAssertTrue(plan.skipped.contains(String(localized: "console.parameterSaves.field.zoom")))
+        XCTAssertFalse(plan.skipped.contains(String(localized: "console.parameterSaves.field.iso")))
+        XCTAssertFalse(plan.skipped.contains(String(localized: "console.parameterSaves.field.whiteBalance")))
+    }
+
+    @MainActor
+    func testSkipsCorruptSaveFile() throws {
+        let (store, directory) = try makeParameterSaveStore()
+        let good = ParameterSave(
+            name: "Good", savedAt: .now, parameters: ConsoleParameters(mode: .video)
+        )
+        try store.save(.init(saves: [good]))
+        try Data(#"{"not":"a save"}"#.utf8)
+            .write(to: directory.appendingPathComponent("Broken.json"), options: .atomic)
+        let loaded = try store.load()
+        XCTAssertEqual(loaded.saves.map(\.id), [good.id])
+    }
+
+    @MainActor
+    func testRenameParameterSavePersistsNewName() throws {
+        let (store, _) = try makeParameterSaveStore()
+        let save = ParameterSave(name: "旧名", savedAt: .now, parameters: ConsoleParameters(mode: .video))
+        try store.save(.init(saves: [save]))
+        let controller = CameraController(parameterSaveStore: store)
+        controller.renameParameterSave("旧名", to: "  夜景  ")
+        XCTAssertEqual(controller.parameterSaveState.saves.first?.name, "夜景")
+        XCTAssertEqual(try store.load().saves.first?.name, "夜景")
+        // 空名落盘为唯一文件名 Save（名字来自文件名，不能为空）。
+        controller.renameParameterSave("夜景", to: "   ")
+        XCTAssertEqual(try store.load().saves.first?.name, "Save")
     }
 
     @MainActor
@@ -847,17 +919,17 @@ final class ConsoleControlsTests: XCTestCase {
     }
 
     @MainActor
-    func testPhotoPresetRestoresFormatAndRAWBeforeLivePhoto() async throws {
+    func testPhotoParameterSaveRestoresFormatAndRAWBeforeLivePhoto() async throws {
         let wire = PhotoWire()
         let session = LunaCameraSession(send: { try await wire.send($0) }, functionMode: { 6 }, readSettings: {}, readCapture: {})
         session.linkChanged(.streaming, serial: nil)
         let commands = ConsoleCameraCommands(session: session, profile: try ultraProfile(), checkIdle: {}) { _ in }
-        var preset = ConsoleParameters(mode: .photo)
-        preset.format = 34
-        preset.rawCapture = true
-        preset.livePhoto = true
-        let settings = try await commands.restore(preset)
-        XCTAssertTrue(preset.isConfirmed(by: settings))
+        var saved = ConsoleParameters(mode: .photo)
+        saved.format = 34
+        saved.rawCapture = true
+        saved.livePhoto = true
+        let restored = try await commands.restore(saved)
+        XCTAssertTrue(saved.isConfirmed(by: restored))
         XCTAssertEqual(wire.writes, [[40, 63, 30], [25], [85]])
     }
 
@@ -892,20 +964,20 @@ final class ConsoleControlsTests: XCTestCase {
     }
 
     @MainActor
-    func testPresetRestoresSettingsInOrderWithoutMovement() async throws {
-        let wire = PresetWire()
+    func testParameterSaveRestoresSettingsInOrderWithoutMovement() async throws {
+        let wire = ParameterSaveWire()
         let session = LunaCameraSession(send: { try await wire.send($0) }, functionMode: { 7 }, readSettings: {}, readCapture: {})
         session.linkChanged(.streaming, serial: nil)
         let commands = ConsoleCameraCommands(session: session, profile: try ultraProfile(), checkIdle: {}) { _ in }
-        var preset = ConsoleParameters(mode: .video)
-        preset.format = 24
-        preset.color = 2
-        preset.zoom = 3
-        preset.exposure = .init(program: .manual, iso: 800, shutter: 1.0 / 60)
-        preset.whiteBalance = 5500
-        preset.autofocus = 1
-        let settings = try await commands.restore(preset)
-        XCTAssertTrue(preset.isConfirmed(by: settings))
+        var saved = ConsoleParameters(mode: .video)
+        saved.format = 24
+        saved.color = 2
+        saved.zoom = 3
+        saved.exposure = .init(program: .manual, iso: 800, shutter: 1.0 / 60)
+        saved.whiteBalance = 5500
+        saved.autofocus = 1
+        let restored = try await commands.restore(saved)
+        XCTAssertTrue(saved.isConfirmed(by: restored))
         XCTAssertEqual(wire.writes, [[35], [53], [21, 100], [39], [93]])
     }
 
@@ -1021,7 +1093,7 @@ private final class ExposureConfirmWire {
 }
 
 @MainActor
-private final class PresetWire {
+private final class ParameterSaveWire {
     var writes: [[UInt64]] = []
     private var fields: [UInt64: Data] = [:]
 
@@ -1114,7 +1186,4 @@ private final class PhotoWire {
     }
 }
 
-/// 没有连续拍摄字段的旧存档，用来确认解码仍能读出预设。
-private struct LegacyConsoleMemory: Encodable {
-    var presets: [ConsoleMemory.Preset]
-}
+

@@ -4,7 +4,9 @@ import SwiftUI
 /// 各窗口共用相机会话，让实时活动和后台任务跟随整个 App 的前后台与拍摄状态。
 @MainActor
 final class CameraConnectionLifetime: ObservableObject {
-    let camera = CameraController()
+    let camera = CameraController(
+        parameterSaveStore: ParameterSaveStore(useICloud: AppSettings().parameterSavesUseICloud)
+    )
     private let activity = ConnectionActivityCoordinator()
     private let backgroundWindow = ConnectionBackgroundWindow()
     /// 连拍 / 录像真正保活：激活已声明的 audio 后台模式；实时活动本身不能保活。

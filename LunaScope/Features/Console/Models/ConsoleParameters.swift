@@ -108,6 +108,32 @@ struct ConsoleExposure: Codable, Equatable {
         return matches(observed)
     }
 
+    /// 只留下当前机型能写的 ISO、快门和上限；剩下的重新组成一条完整曝光。
+    func keepingSupported(
+        by profile: ConsoleCameraProfile, mode: LunaShootingMode, format: UInt64?, firmware: String?
+    ) -> ConsoleExposure? {
+        if mode == .pano { return nil }
+        let isoAllowed = iso.map { value in
+            guard let minimum = profile.exposure.iso.min(), let maximum = profile.exposure.iso.max() else { return false }
+            return (minimum...maximum).contains(value)
+        } ?? true
+        let maxAllowed = isoTopLimit.map { profile.exposure.isoMax.contains($0) } ?? true
+        let shutters = profile.shutterChoices(mode: mode, format: format, firmware: firmware)
+        let shutterAllowed = shutter.map { duration in
+            if !mode.isPhoto, format == nil { return duration > 0 && duration <= 0.2 }
+            guard let minimum = shutters.min(), let maximum = shutters.max() else { return false }
+            return (minimum * 0.995...maximum * 1.005).contains(duration)
+        } ?? true
+        let keptISO = isoAllowed ? iso : nil
+        let keptShutter = shutterAllowed ? shutter : nil
+        let keptMax = maxAllowed ? isoTopLimit : nil
+        if iso == nil, shutter == nil, !maxAllowed { return ConsoleExposure(iso: nil, shutter: nil) }
+        if keptISO == nil, keptShutter == nil, keptMax == nil, iso != nil || shutter != nil || isoTopLimit != nil {
+            return nil
+        }
+        return ConsoleExposure(iso: keptISO, shutter: keptShutter, isoTopLimit: keptMax)
+    }
+
     /// 照片会同时写 still(20)/video(21)，确认时任一路匹配即视为成功，避免仍读到旧 still 误失败。
     func matchedReport(in settings: LunaPhotographySettings) -> ConsoleExposure? {
         let limit = settings.isoTopLimit
@@ -316,6 +342,103 @@ struct ConsoleParameters: Codable, Equatable {
         return copy
     }
 
+    /// 按当前机型拆成可写入字段，以及要保持不变的项。拍摄模式本身不支持时一项都不改。
+    func adapting(
+        to profile: ConsoleCameraProfile, currentFormat: UInt64? = nil, firmware: String? = nil
+    ) -> (settings: ConsoleParameters, skipped: [String]) {
+        let native = mode.native
+        if native == .pano || !profile.captureModes.contains(mode) {
+            let empty = ConsoleParameters(mode: native)
+            return (empty, skippedFieldLabels(comparedTo: empty, includeMode: true))
+        }
+        var prepared = self
+        let formatForExposure = prepared.format.flatMap { profile.supports($0, in: native) ? $0 : nil } ?? currentFormat
+        prepared.exposure = exposure?.keepingSupported(
+            by: profile, mode: native, format: formatForExposure, firmware: firmware
+        )
+        let applicable = prepared.restorable(for: profile, currentFormat: currentFormat, firmware: firmware)
+        return (applicable, skippedFieldLabels(comparedTo: applicable, includeMode: false))
+    }
+
+    /// 对照可套用结果，列出当前相机接不住的字段名。
+    private func skippedFieldLabels(comparedTo applicable: ConsoleParameters, includeMode: Bool) -> [String] {
+        var labels: [String] = []
+        if includeMode {
+            labels.append(String(localized: "console.parameterSaves.field.mode"))
+        }
+        if format != nil, applicable.format == nil {
+            labels.append(String(localized: "console.parameterSaves.field.format"))
+        }
+        if let exposure {
+            if exposure.iso != nil, applicable.exposure?.iso != exposure.iso {
+                labels.append(String(localized: "console.parameterSaves.field.iso"))
+            }
+            if let shutter = exposure.shutter, !Self.shutter(shutter, matches: applicable.exposure?.shutter) {
+                labels.append(String(localized: "console.parameterSaves.field.shutter"))
+            }
+            if exposure.isoTopLimit != nil, applicable.exposure?.isoTopLimit != exposure.isoTopLimit {
+                labels.append(String(localized: "console.parameterSaves.field.isoLimit"))
+            }
+            if applicable.exposure == nil, exposure.iso == nil, exposure.shutter == nil, exposure.isoTopLimit == nil {
+                labels.append(String(localized: "console.parameterSaves.field.exposure"))
+            }
+        }
+        if exposureControlMode != nil, applicable.exposureControlMode == nil {
+            labels.append(String(localized: "console.parameterSaves.field.exposureMode"))
+        }
+        if exposureBiasTenths != nil, applicable.exposureBiasTenths != exposureBiasTenths {
+            labels.append(String(localized: "console.parameterSaves.field.exposureBias"))
+        }
+        if faceMetering != nil, applicable.faceMetering != faceMetering {
+            labels.append(String(localized: "console.parameterSaves.field.metering"))
+        }
+        if whiteBalance != nil, applicable.whiteBalance != whiteBalance {
+            labels.append(String(localized: "console.parameterSaves.field.whiteBalance"))
+        }
+        if autofocus != nil, applicable.autofocus != autofocus {
+            labels.append(String(localized: "console.parameterSaves.field.autofocus"))
+        }
+        if color != nil, applicable.color != color {
+            labels.append(String(localized: "console.parameterSaves.field.color"))
+        }
+        if breathingCompensation != nil, applicable.breathingCompensation != breathingCompensation {
+            labels.append(String(localized: "console.parameterSaves.field.breathingCompensation"))
+        }
+        if contrast != nil, applicable.contrast != contrast {
+            labels.append(String(localized: "console.parameterSaves.field.contrast"))
+        }
+        if saturation != nil, applicable.saturation != saturation {
+            labels.append(String(localized: "console.parameterSaves.field.saturation"))
+        }
+        if sharpness != nil, applicable.sharpness != sharpness {
+            labels.append(String(localized: "console.parameterSaves.field.sharpness"))
+        }
+        if zoom != nil, applicable.zoom == nil {
+            labels.append(String(localized: "console.parameterSaves.field.zoom"))
+        }
+        if rawCapture != nil, applicable.rawCapture != rawCapture {
+            labels.append(String(localized: "console.parameterSaves.field.raw"))
+        }
+        if livePhoto != nil, applicable.livePhoto != livePhoto {
+            labels.append(String(localized: "console.parameterSaves.field.livePhoto"))
+        }
+        if continuousPhoto == true, applicable.continuousPhoto != true {
+            labels.append(String(localized: "console.parameterSaves.field.continuousPhoto"))
+        }
+        return labels
+    }
+
+    /// 快门用与回读确认相同的容差，避免浮点误差被当成不支持。
+    private static func shutter(_ expected: Double, matches actual: Double?) -> Bool {
+        guard let actual else { return false }
+        if abs(expected - actual) <= max(expected * 0.005, 0.000_001) { return true }
+        guard expected > 0, actual > 0, expected < 1, actual < 1 else { return false }
+        let expectedDenominator = 1 / expected
+        let actualDenominator = 1 / actual
+        return abs(expectedDenominator - actualDenominator) <= 0.51
+            && abs(expectedDenominator.rounded() - expectedDenominator) < 0.05
+    }
+
     mutating func clearProfessionalOverrides() {
         exposure = nil
         whiteBalance = nil
@@ -434,13 +557,13 @@ struct ConsoleParameters: Codable, Equatable {
                 }
                 return "\(format.ratio) · \(format.size) · \(quality)"
             }
-            return String(localized: "console.presets.formatCode \(code)")
+            return String(localized: "console.parameterSaves.formatCode \(code)")
         }
         if let format = profile?.videoFormat(code) ?? LunaVideoResolution(rawValue: code) {
             let fps = format.framesPerSecond.formatted(.number.precision(.fractionLength(0...2)))
             return "\(format.aspectLabel) · \(format.width) × \(format.height) · \(String(localized: "console.format.fps \(fps)"))"
         }
-        return String(localized: "console.presets.formatCode \(code)")
+        return String(localized: "console.parameterSaves.formatCode \(code)")
     }
 
     private static func colorLabel(_ color: LunaColorMode) -> String {

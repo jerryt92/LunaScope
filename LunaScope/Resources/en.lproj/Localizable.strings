@@ -160,11 +160,11 @@
 
 "console.error.photo" = "Could not take photo";
 
-"console.error.presetApply" = "The preset could not be fully applied. Using the camera’s current settings";
+"console.error.parameterSaveApply" = "The saved parameters could not be fully applied. Using the camera’s current settings";
 
-"console.error.presetDelete" = "Could not delete the preset";
+"console.error.parameterSaveDelete" = "Could not delete the saved parameters";
 
-"console.error.presetSave" = "Could not save the parameter preset";
+"console.error.parameterSaveSave" = "Could not save the parameters";
 
 "console.error.preview" = "Could not restore preview";
 
@@ -327,9 +327,9 @@
 
 "console.notice.noCamera" = "No supported Luna camera was found. Wake the camera, turn on Bluetooth, and move closer.";
 
-"console.notice.presetApplied" = "Parameter preset applied.";
+"console.notice.parameterSaveApplied" = "Parameter save applied.";
 
-"console.notice.presetSaved" = "Parameter preset saved.";
+"console.notice.parameterSaveSaved" = "Parameters saved.";
 
 "console.notice.reconnected" = "Reconnected to the camera.";
 
@@ -343,27 +343,75 @@
 
 "console.battery.charging %@" = "Charging · %@";
 
-"console.presets.countFormat" = "%lld total";
+"console.parameterSaves.countFormat" = "%lld total";
 
-"console.presets.delete" = "Delete";
+"console.parameterSaves.delete" = "Delete";
 
-"console.presets.detail" = "Tap a preset to close and apply it in order. Long-press to rename. Drag the handles to reorder. Use the delete control to remove.";
+"console.parameterSaves.detail" = "Tap an item to apply it. You can also copy a JSON file into this folder in Files; it appears the next time you open this list. Long-press to rename, drag to reorder.";
 
-"console.presets.empty" = "No saved presets";
+"console.parameterSaves.empty" = "No saved parameters";
 
-"console.presets.formatCode %lld" = "Format %lld";
+"console.parameterSaves.formatCode %lld" = "Format %lld";
 
-"console.presets.name" = "Optional name";
+"console.parameterSaves.iCloudUnavailable.detail" = "Sign in to iCloud and turn on iCloud Drive for LunaScope, or turn off Sync Parameter Saves with iCloud in Settings.";
 
-"console.presets.nameTitle" = "Name this preset";
+"console.parameterSaves.iCloudUnavailable.title" = "iCloud Unavailable";
 
-"console.presets.rename" = "Rename";
+"console.parameterSaves.name" = "Optional name";
 
-"console.presets.renameTitle" = "Rename preset";
+"console.parameterSaves.nameTitle" = "Name this save";
 
-"console.presets.save" = "Save current settings";
+"console.parameterSaves.rename" = "Rename";
 
-"console.presets.title" = "Parameter presets";
+"console.parameterSaves.renameTitle" = "Rename save";
+
+"console.parameterSaves.save" = "Save current settings";
+
+"console.parameterSaves.title" = "Parameter Saves";
+
+"console.parameterSaves.unsupported.title" = "Some Settings Were Not Applied";
+
+"console.parameterSaves.unsupported.message" = "This camera does not support: %@. Those settings were left unchanged.";
+
+"console.parameterSaves.field.mode" = "Shooting Mode";
+
+"console.parameterSaves.field.format" = "Format";
+
+"console.parameterSaves.field.iso" = "ISO";
+
+"console.parameterSaves.field.shutter" = "Shutter";
+
+"console.parameterSaves.field.isoLimit" = "ISO Limit";
+
+"console.parameterSaves.field.exposure" = "Exposure";
+
+"console.parameterSaves.field.exposureMode" = "Exposure Mode";
+
+"console.parameterSaves.field.exposureBias" = "Exposure Compensation";
+
+"console.parameterSaves.field.metering" = "Metering";
+
+"console.parameterSaves.field.whiteBalance" = "White Balance";
+
+"console.parameterSaves.field.autofocus" = "Focus";
+
+"console.parameterSaves.field.color" = "Color";
+
+"console.parameterSaves.field.breathingCompensation" = "Breathing Compensation";
+
+"console.parameterSaves.field.contrast" = "Contrast";
+
+"console.parameterSaves.field.saturation" = "Saturation";
+
+"console.parameterSaves.field.sharpness" = "Sharpness";
+
+"console.parameterSaves.field.zoom" = "Zoom";
+
+"console.parameterSaves.field.raw" = "RAW";
+
+"console.parameterSaves.field.livePhoto" = "Live Photo";
+
+"console.parameterSaves.field.continuousPhoto" = "Continuous Shooting";
 
 "console.preview.cancelTracking" = "Stop Tracking";
 
@@ -578,13 +626,19 @@
 
 "settings.diagnostics.title" = "Diagnostic logs";
 
+"settings.navTitle" = "Settings";
+
+"settings.parameterSaves.iCloudSync" = "Sync Parameter Saves with iCloud";
+
+"settings.parameterSaves.iCloudSync.footer" = "Off: save in Files on this device. On: save in iCloud Drive. If iCloud is unavailable, the list stays empty.";
+
 "settings.restoreDefaults" = "Restore Defaults";
 
 "settings.restoreDefaults.confirm" = "Restore";
 
-"settings.restoreDefaults.detail" = "Resets retry count and confirm timeout to their defaults. Diagnostic logs are not affected.";
+"settings.restoreDefaults.detail" = "Resets retry count, confirm timeout, and iCloud sync for parameter saves. Diagnostic logs and saved parameters are not affected.";
 
-"settings.restoreDefaults.message" = "Retry count and confirm timeout will return to their default values.";
+"settings.restoreDefaults.message" = "Retry count, confirm timeout, and iCloud sync for parameter saves will return to their defaults.";
 
 "settings.licenses.apache" = "Apache License 2.0";
 

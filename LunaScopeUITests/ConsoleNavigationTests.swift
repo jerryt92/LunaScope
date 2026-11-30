@@ -127,7 +127,7 @@ final class ConsoleNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testOfflineConsoleExposesModesAndMemoryWithoutSendingCommands() {
+    func testOfflineConsoleExposesModesAndParameterSavesWithoutSendingCommands() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + seenAnnouncement
         app.launch()
@@ -153,13 +153,13 @@ final class ConsoleNavigationTests: XCTestCase {
             XCTAssertFalse(control.isEnabled, identifier)
             XCTAssertGreaterThan(control.frame.midY, preview.frame.midY, identifier)
         }
-        let presets = app.buttons["console.presets.open"]
-        XCTAssertTrue(presets.isHittable)
-        presets.tap()
-        XCTAssertTrue(app.staticTexts["暂无参数预设"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["console.presets.save"].isEnabled)
+        let parameterSaves = app.buttons["console.parameterSaves.open"]
+        XCTAssertTrue(parameterSaves.isHittable)
+        parameterSaves.tap()
+        XCTAssertTrue(app.staticTexts["暂无参数保存"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["console.parameterSaves.save"].isEnabled)
         app.buttons["drawer.close"].tap()
-        XCTAssertTrue(presets.waitForExistence(timeout: 5))
+        XCTAssertTrue(parameterSaves.waitForExistence(timeout: 5))
     }
 
     @MainActor

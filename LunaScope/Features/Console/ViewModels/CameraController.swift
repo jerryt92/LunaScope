@@ -64,7 +64,7 @@ final class CameraController {
         if isApplyingMode, let requested = selectedParameters[bank]?.exposureControlMode {
             return requested
         }
-        if mode == reportedMode, settingWrites.contains(where: { $0.coalesceKey == "preset.readProfessional" }) {
+        if mode == reportedMode, settingWrites.contains(where: { $0.coalesceKey == "parameterSave.readProfessional" }) {
             return .basic
         }
         return mode == reportedMode ? reportedParameters?.exposureControlMode : nil
@@ -79,7 +79,7 @@ final class CameraController {
     private(set) var verifyingConnection = false
     @ObservationIgnored private var foregroundProbe: Task<Void, Never>?
     @ObservationIgnored private var foregroundProbeID: UUID?
-    private(set) var memory: ConsoleMemory
+    private(set) var parameterSaveState: ParameterSaveState
     private(set) var capture: LunaCaptureStatus?
     private(set) var firmware: String?
     private(set) var screenBattery: Double?
@@ -95,6 +95,8 @@ final class CameraController {
     private(set) var busy = false
     private(set) var syncingSettings = false
     private(set) var settingsError: String?
+    /// 套用参数保存时，当前相机不支持、因此未改动的项。
+    private(set) var parameterSaveSkippedMessage: String?
     private(set) var restartingPreview = false
     private(set) var reconnecting = false
     private(set) var connectionDropped = false
@@ -127,6 +129,11 @@ final class CameraController {
         settingsError = nil
         notice = Notice(text: text, isError: isError)
         scheduleNoticeDismiss(after: max(0.5, seconds))
+    }
+
+    /// 关掉「部分参数未套用」提示。
+    func dismissParameterSaveSkippedMessage() {
+        parameterSaveSkippedMessage = nil
     }
 
     /// 立刻清掉覆盖式轻提示与参数同步错误文案。
@@ -162,7 +169,7 @@ final class CameraController {
         let apply: @MainActor (CameraController, LunaCameraSession, _ isCurrent: @escaping () -> Bool) async throws -> Void
     }
 
-    @ObservationIgnored private let memoryStore: ConsoleMemoryStore
+    @ObservationIgnored private let parameterSaveStore: ParameterSaveStore
     @ObservationIgnored private let backend: LunaCameraBackend
     @ObservationIgnored private var session: LunaCameraSession?
     @ObservationIgnored private var connectionTask: Task<Void, Never>?
@@ -211,16 +218,14 @@ final class CameraController {
         if state == .allowed || state == .denied { LocalNetworkPermissionRecord.state = state }
     }
 
-    init(memoryStore: ConsoleMemoryStore? = nil) {
-        let memoryStore = memoryStore ?? ConsoleMemoryStore()
-        self.memoryStore = memoryStore
-        let loaded: ConsoleMemory
-        do { loaded = try memoryStore.load() }
-        catch {
-            loaded = ConsoleMemory()
-            AppLog.error(error, context: "console.memory.load")
-        }
-        memory = loaded
+    /// 参数记忆目录是否可读写；开启 iCloud 但容器不可用时为 false。
+    var isParameterSaveStorageAvailable: Bool { parameterSaveStore.isStorageAvailable }
+
+    init(parameterSaveStore: ParameterSaveStore? = nil) {
+        let parameterSaveStore = parameterSaveStore ?? ParameterSaveStore()
+        self.parameterSaveStore = parameterSaveStore
+        let loaded = Self.loadParameterSaveState(from: parameterSaveStore)
+        parameterSaveState = loaded
         if let interval = loaded.continuousInterval {
             continuousInterval = interval
         }
@@ -373,7 +378,7 @@ final class CameraController {
     }
 
     var savedGimbalForCamera: ConsoleGimbalPosition? {
-        guard let position = memory.lastPosition, position.cameraID == selectedCamera?.id else { return nil }
+        guard let position = parameterSaveState.lastPosition, position.cameraID == selectedCamera?.id else { return nil }
         return position
     }
 
@@ -1450,12 +1455,12 @@ final class CameraController {
         }
     }
 
-    var canSavePreset: Bool {
+    var canSaveParameterSave: Bool {
         canChangeMode && shootingMode != .pano && exposureControlMode != nil && parameters != nil
     }
 
-    func savePreset(name: String) {
-        guard canSavePreset, let cameraProfile, var settings = parameters, let exposureControlMode else { return }
+    func saveParameterSave(name: String) {
+        guard canSaveParameterSave, let cameraProfile, var settings = parameters, let exposureControlMode else { return }
         // 连拍是 App 调度态，不在机身回读里，保存时显式写入。
         if settings.mode == .photo {
             settings.continuousPhoto = continuousPhoto
@@ -1467,7 +1472,7 @@ final class CameraController {
         if exposureControlMode == .basic, professionalPresetBanks[settings.mode]?.exposure == nil {
             let snapshot = settings
             let mode = snapshot.mode.native
-            enqueueSetting(String(localized: "console.error.presetSave"), coalesceKey: "preset.readProfessional") {
+            enqueueSetting(String(localized: "console.error.parameterSaveSave"), coalesceKey: "parameterSave.readProfessional") {
                 controller, target, isCurrent in
                 let commands = try controller.commands(through: target)
                 let professional: ConsoleParameters
@@ -1484,9 +1489,9 @@ final class CameraController {
                 controller.acceptReported(basic)
                 guard professional.exposure != nil else { throw ControlError.readbackMismatch }
                 controller.professionalPresetBanks[snapshot.mode] = professional
-                var preset = snapshot
-                preset.useProfessionalSettings(from: professional)
-                try controller.persistPreset(name: name, settings: preset, profile: cameraProfile)
+                var save = snapshot
+                save.useProfessionalSettings(from: professional)
+                try controller.persistParameterSave(name: name, settings: save, profile: cameraProfile)
             }
             return
         }
@@ -1495,73 +1500,82 @@ final class CameraController {
         }
         settings.exposureControlMode = .professional
         do {
-            try persistPreset(name: name, settings: settings, profile: cameraProfile)
+            try persistParameterSave(name: name, settings: settings, profile: cameraProfile)
         } catch {
-            report(String(localized: "console.error.presetSave"), error: error)
+            report(String(localized: "console.error.parameterSaveSave"), error: error)
         }
     }
 
-    private func persistPreset(name: String, settings: ConsoleParameters, profile: ConsoleCameraProfile) throws {
+    /// 落盘通用拍摄字段，不记录机型。
+    private func persistParameterSave(name: String, settings: ConsoleParameters, profile: ConsoleCameraProfile) throws {
         let saved = settings.restorable(for: profile, firmware: firmware)
-        let preset = ConsoleMemory.Preset(id: UUID(), name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                                          savedAt: .now, parameters: saved, profileID: profile.id)
-        var next = memory
-        next.presets.insert(preset, at: 0)
-        try saveMemory(next, notice: String(localized: "console.notice.presetSaved"))
+        let save = ParameterSave(
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            savedAt: .now, parameters: saved)
+        var next = parameterSaveState
+        next.saves.insert(save, at: 0)
+        try saveParameterSaveState(next, notice: String(localized: "console.notice.parameterSaveSaved"))
     }
 
-    func deletePreset(_ id: UUID) {
-        var next = memory
-        next.presets.removeAll { $0.id == id }
-        do {
-            try memoryStore.save(next)
-            memory = next
-        } catch { report(String(localized: "console.error.presetDelete"), error: error) }
+    /// 按名称删除一条参数保存。
+    func deleteParameterSave(_ name: String) {
+        var next = parameterSaveState
+        next.saves.removeAll { $0.name == name }
+        do { try persistParameterSaveState(next) }
+        catch { report(String(localized: "console.error.parameterSaveDelete"), error: error) }
     }
 
-    /// 重命名已保存的参数预设（可留空）。
-    func renamePreset(_ id: UUID, name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        var next = memory
-        guard let index = next.presets.firstIndex(where: { $0.id == id }) else { return }
-        let old = next.presets[index]
+    /// 按原名称重命名（可留空；空名落盘为 Save 等唯一文件名）。
+    func renameParameterSave(_ name: String, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        var next = parameterSaveState
+        guard let index = next.saves.firstIndex(where: { $0.name == name }) else { return }
+        let old = next.saves[index]
         guard old.name != trimmed else { return }
-        next.presets[index] = ConsoleMemory.Preset(
-            id: old.id, name: trimmed, savedAt: old.savedAt,
-            parameters: old.parameters, profileID: old.profileID)
-        do {
-            try memoryStore.save(next)
-            memory = next
-        } catch { report(String(localized: "console.error.presetSave"), error: error) }
+        next.saves[index] = ParameterSave(
+            name: trimmed, savedAt: old.savedAt, parameters: old.parameters)
+        do { try persistParameterSaveState(next) }
+        catch { report(String(localized: "console.error.parameterSaveSave"), error: error) }
     }
 
-    /// 拖动调整参数预设顺序并持久化。
-    func movePresets(from source: IndexSet, to destination: Int) {
-        var next = memory
-        var presets = next.presets
-        let moving = source.sorted().map { presets[$0] }
+    /// 拖动调整参数保存顺序并持久化。
+    func moveParameterSaves(from source: IndexSet, to destination: Int) {
+        var next = parameterSaveState
+        var saves = next.saves
+        let moving = source.sorted().map { saves[$0] }
         for index in source.sorted(by: >) {
-            presets.remove(at: index)
+            saves.remove(at: index)
         }
         let insertAt = destination - source.filter { $0 < destination }.count
-        presets.insert(contentsOf: moving, at: insertAt)
-        next.presets = presets
-        do {
-            try memoryStore.save(next)
-            memory = next
-        } catch { report(String(localized: "console.error.presetSave"), error: error) }
+        saves.insert(contentsOf: moving, at: insertAt)
+        next.saves = saves
+        do { try persistParameterSaveState(next) }
+        catch { report(String(localized: "console.error.parameterSaveSave"), error: error) }
     }
 
-    func applyPreset(_ preset: ConsoleMemory.Preset) {
-        guard canEditShootingSettings, let settings = supportedParameters(in: preset) else { return }
-        applyRememberedParameters(
-            settings,
-            title: String(localized: "console.error.presetApply"),
-            success: String(localized: "console.notice.presetApplied")
+    /// 按当前相机套用通用字段；不支持的项不改，并记入提示。
+    func applyParameterSave(_ save: ParameterSave) {
+        guard canEditShootingSettings, let cameraProfile else { return }
+        let bank = save.parameters.mode
+        let currentFormat = selectedParameters[bank]?.format ?? reportedBanks[bank]?.format
+        let plan = save.parameters.adapting(to: cameraProfile, currentFormat: currentFormat, firmware: firmware)
+        if plan.settings.hasValues {
+            applyRememberedParameters(
+                plan.settings,
+                title: String(localized: "console.error.parameterSaveApply"),
+                success: plan.skipped.isEmpty ? String(localized: "console.notice.parameterSaveApplied") : nil
+            )
+        }
+        guard !plan.skipped.isEmpty else { return }
+        let list = plan.skipped.formatted(.list(type: .and, width: .narrow))
+        parameterSaveSkippedMessage = String(
+            format: String(localized: "console.parameterSaves.unsupported.message"),
+            locale: .current,
+            list
         )
     }
 
-    /// 套用最新预设，沿用当前串行队列等待在飞指令退出。
+    /// 套用参数保存，沿用当前串行队列等待在飞指令退出。
     private func applyRememberedParameters(
         _ settings: ConsoleParameters,
         title: String,
@@ -1582,7 +1596,7 @@ final class CameraController {
         enqueueManualParameterWrites(settings, title: title, success: success)
     }
 
-    /// 切模式、应用预设或重连时，先确认 A／M，再写入其余拍摄参数。
+    /// 切模式、套用参数保存或重连时，先确认 A／M，再写入其余拍摄参数。
     private func enqueueManualParameterWrites(_ settings: ConsoleParameters, title: String, success: String? = nil) {
         guard let cameraProfile else { return }
         let saved = settings.restorable(for: cameraProfile, currentFormat: reportedBanks[settings.mode]?.format,
@@ -1604,16 +1618,6 @@ final class CameraController {
             }
             if let success { controller.showNotice(success) }
         }
-    }
-
-    func supportedParameters(in preset: ConsoleMemory.Preset) -> ConsoleParameters? {
-        guard let cameraProfile, preset.parameters.mode != .pano,
-              preset.parameters.exposureControlMode == .professional,
-              cameraProfile.captureModes.contains(preset.parameters.mode) else { return nil }
-        let bank = preset.parameters.mode
-        let currentFormat = selectedParameters[bank]?.format ?? reportedBanks[bank]?.format
-        let values = preset.parameters.restorable(for: cameraProfile, currentFormat: currentFormat, firmware: firmware)
-        return values.hasValues ? values : nil
     }
 
     private func select(_ changes: ConsoleParameters) {
@@ -1886,9 +1890,9 @@ final class CameraController {
                                                        isFlipped: self.gimbalIsFlipped) else {
                 throw ControlError.gimbalPosition
             }
-            var next = self.memory
+            var next = self.parameterSaveState
             next.lastPosition = position
-            try self.saveMemory(next, notice: String(localized: "console.notice.gimbalSaved"))
+            try self.saveParameterSaveState(next, notice: String(localized: "console.notice.gimbalSaved"))
         }
     }
 
@@ -1974,10 +1978,46 @@ final class CameraController {
         guard !reply.isEmpty, status.isSettledIdle, !recording else { throw ControlError.cameraBusy }
     }
 
-    private func saveMemory(_ next: ConsoleMemory, notice text: String) throws {
-        try memoryStore.save(next)
-        memory = next
+    /// 跟随设置切换参数保存的本地 / iCloud 目录并重新载入。
+    func configureParameterSavesICloud(_ enabled: Bool) {
+        parameterSaveStore.configureICloud(enabled)
+        adoptParameterSaveState(Self.loadParameterSaveState(from: parameterSaveStore))
+    }
+
+    /// 从「文件」目录重扫参数保存（复制进来的 JSON 会追加到列表末尾）。
+    func reloadParameterSaves() {
+        adoptParameterSaveState(Self.loadParameterSaveState(from: parameterSaveStore))
+    }
+
+    private func saveParameterSaveState(_ next: ParameterSaveState, notice text: String) throws {
+        try persistParameterSaveState(next)
         showNotice(text)
+    }
+
+    /// 落盘后重载，保证展示名与 JSON 文件名一致。
+    private func persistParameterSaveState(_ next: ParameterSaveState) throws {
+        try parameterSaveStore.save(next)
+        parameterSaveState = try parameterSaveStore.load()
+    }
+
+    /// 用磁盘上的记忆覆盖内存态，并同步连拍相关偏好。
+    private func adoptParameterSaveState(_ loaded: ParameterSaveState) {
+        parameterSaveState = loaded
+        if let interval = loaded.continuousInterval {
+            continuousInterval = interval
+        }
+        continuousGimbalReturn = loaded.continuousGimbalReturn
+        if let reportedMode {
+            restoreContinuousPreference(for: reportedMode)
+        }
+    }
+
+    private static func loadParameterSaveState(from store: ParameterSaveStore) -> ParameterSaveState {
+        do { return try store.load() }
+        catch {
+            AppLog.error(error, context: "console.parameterSaves.load")
+            return ParameterSaveState()
+        }
     }
 
     private func adoptGimbalSleep(_ sleeping: Bool) {
@@ -2037,17 +2077,13 @@ final class CameraController {
 
     /// 记下连续拍摄开关和间隔，不弹出保存提示。
     private func rememberContinuousPreference() {
-        var next = memory
+        var next = parameterSaveState
         next.continuousPhoto = continuousPhoto
         next.continuousInterval = continuousInterval
         next.continuousGimbalReturn = continuousGimbalReturn
-        guard next != memory else { return }
-        do {
-            try memoryStore.save(next)
-            memory = next
-        } catch {
-            AppLog.error(error, context: "console.memory.continuous")
-        }
+        guard next != parameterSaveState else { return }
+        do { try persistParameterSaveState(next) }
+        catch { AppLog.error(error, context: "console.parameterSaves.continuous") }
     }
 
     private func adoptMode(_ mode: LunaShootingMode) {
@@ -2065,9 +2101,9 @@ final class CameraController {
 
     /// 相机读到照片模式，且上次开着连续拍摄时，回到 App 侧连续拍摄。已选其它模式时不改。
     private func restoreContinuousPreference(for mode: LunaShootingMode) {
-        guard mode == .photo, memory.continuousPhoto, selectedMode == nil || selectedMode == .photo else { return }
+        guard mode == .photo, parameterSaveState.continuousPhoto, selectedMode == nil || selectedMode == .photo else { return }
         continuousPhoto = true
-        if let interval = memory.continuousInterval {
+        if let interval = parameterSaveState.continuousInterval {
             continuousInterval = interval
         }
     }

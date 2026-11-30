@@ -20,6 +20,7 @@ xcodebuild -project LunaScope.xcodeproj -scheme LunaScope \
 
 - App 持有共享相机控制器，各窗口独立恢复当前页签。首次打开进入相机连接；连接成功后自动进入拍摄页，底部页签仍可手动切换。
 - 设置页可生成诊断归档。最近 7 个自然日的日志记录事件类型和运行标识，归档由用户从系统分享面板选择目的地。
+- 参数保存与 PhotoAssistant 轨迹同属「文件 App / 可选 iCloud」：本地 `Documents/ParameterSaves/*.json`（文件名即身份，JSON 不含 ID）。云台位置、连拍与按文件名排列的 `saveOrder` 只写 `UserDefaults`（`feature.console.parameterSaves.state`）；打开参数保存页时重扫目录，外来 JSON 自动追加，损坏文件跳过并打日志。设置开关 `settings.parameterSaves.useICloud`；开启后只认 iCloud 容器同名目录，不可用时不回落本地。`Config/Info.plist` 含 `UIFileSharingEnabled` 与 `NSUbiquitousContainers`；entitlements 声明 CloudDocuments。修改容器公开元数据后需提高 `CURRENT_PROJECT_VERSION` 并在已登录 iCloud Drive 的真机验收。
 
 ## 连接与实时活动
 
@@ -37,15 +38,15 @@ xcodebuild -project LunaScope.xcodeproj -scheme LunaScope \
 - A／M 面板按机身回读切换普通与专业模式。普通模式显示 A，在面板内调 EV。专业模式显示 M，横向切换快门、ISO、EV、白平衡，以及当前模式在 `imageControls` 里声明的测光、对焦和画面项。这些项只出现在专业页，配置栏不再重复。数值用横向刻度或档位按钮调节。ISO 上限档写入 photography option 24，与固定感光度互斥。对焦可选连续或单次，录像类模式另有展示对焦。全景没有 A／M 面板，对焦留在配置栏。模式字段与配置档位见[相机型号配置说明](camera-profile.md)。
 - 取景区分别显示机身和可拆卸屏幕的电量。机身使用现有电源读数，屏幕使用独立的电量回读和通知。缺少读数时显示「—」。 [电量协议记录](https://opencapture.org/openinstacine/docs/devices/luna-ultra/media/#battery-storage-and-remaining-time)
 - 变焦档位和限制来自机型配置。Ultra 的快捷档位为 1×、2×、3×、6×、12×、15×，Pro 为 1×、2×、4×。8K 和竖屏 4K 的上限分别为 6× 和 3×，Ultra 录制时还限制在当前镜头范围内。慢动作、定点延时、移动延时及高帧率录像中，Ultra 只提供 1× 和 3×，Pro 隐藏变焦。常用倍率与细调共用一条刻度尺。点按切换焦段，横向拖动以 0.025× 细调。按住期间保留界面选定的刻度，后台合并待发送的变焦指令，松手后确认最终倍率。 [官方变焦功能](https://onlinemanual.insta360.com/lunaultra/zh-cn/operation-tutorials/shooting-preview/shooting-function/zoom) [官方拍摄规格](https://onlinemanual.insta360.com/lunaultra/zh-cn/specs/shooting)
-- 单张照片模式将实况照片图标开关放在取景画面左侧居中，不可用时隐藏。标准照片发送照片库 cmd 9、type 85，字段 2 为 1（关）或 2（开）。以独立 GET 或成功的 8298 通知确认状态。切换中的值 3 不作确认。实况与超清互斥时自动切到标准规格或关掉实况，并以控制区轻提示告知，无需点确认。预设保存当前界面选择。 [官方实况照片指南](https://onlinemanual.insta360.com/lunaultra/zh-cn/operation-tutorials/shooting-preview/shooting-function/live-photo)
+- 单张照片模式将实况照片图标开关放在取景画面左侧居中，不可用时隐藏。标准照片发送照片库 cmd 9、type 85，字段 2 为 1（关）或 2（开）。以独立 GET 或成功的 8298 通知确认状态。切换中的值 3 不作确认。实况与超清互斥时自动切到标准规格或关掉实况，并以控制区轻提示告知，无需点确认。参数保存写入当前界面选择。 [官方实况照片指南](https://onlinemanual.insta360.com/lunaultra/zh-cn/operation-tutorials/shooting-preview/shooting-function/live-photo)
 
-- 激活的拍摄模式决定可用的比例、分辨率和帧率。视频三项对应同一相机格式枚举。「照片尺寸」将照片比例、标准或超清画质和对应分辨率集中到同一个菜单，每个选项一次写入比例和规格。照片格式 JPG 与 JPG+RAW 以 type 25 写入（开启 1，关闭按官方做法省略字段），随预设保存并按回读确认；RAW 以 DNG 保存。后端设置刷新不含 type 25，进入或切换照片模式后由控制台补一次完整回读，保证照片格式菜单首次进入即有读数。录像、自动、手动、优先曝光和全景快门沿用 OpenCine 的协议读写。规格列表依据 [OpenInstaCine 探测结果](https://opencapture.org/openinstacine/docs/devices/luna-ultra/modes/) 和 [Insta360 规格](https://www.insta360.com/specs/luna-ultra)。
+- 激活的拍摄模式决定可用的比例、分辨率和帧率。视频三项对应同一相机格式枚举。「照片尺寸」将照片比例、标准或超清画质和对应分辨率集中到同一个菜单，每个选项一次写入比例和规格。照片格式 JPG 与 JPG+RAW 以 type 25 写入（开启 1，关闭按官方做法省略字段），随参数保存一起落盘并按回读确认；RAW 以 DNG 保存。后端设置刷新不含 type 25，进入或切换照片模式后由控制台补一次完整回读，保证照片格式菜单首次进入即有读数。录像、自动、手动、优先曝光和全景快门沿用 OpenCine 的协议读写。规格列表依据 [OpenInstaCine 探测结果](https://opencapture.org/openinstacine/docs/devices/luna-ultra/modes/) 和 [Insta360 规格](https://www.insta360.com/specs/luna-ultra)。
 - 首次连接、重连或进入单张照片模式后，单独读取照片尺寸与 JPG / RAW。首个回复缺失时短暂重试，连接期间无需等待拍摄状态先到达。
-- 参数预设统一保存 M 档参数。在 A 档保存时优先使用当前拍摄模式上次的 M 档参数。尚无读数时，相机会短暂切到 M 档读取，再恢复 A 档。只有保存为 M 档的预设可以应用。应用时先确认机身已切到 M 档，再写入曝光参数。全景模式在控制台没有 A／M 入口，因此不参与此流程。
+- 参数保存统一写入 M 档参数。在 A 档保存时优先使用当前拍摄模式上次的 M 档参数。尚无读数时，相机会短暂切到 M 档读取，再恢复 A 档。只有保存为 M 档的项可以套用。套用时先确认机身已切到 M 档，再写入曝光参数。全景模式在控制台没有 A／M 入口，因此不参与此流程。
 - 云台记忆绑定保存时的相机，保存机柄坐标和相机回报的翻转状态。恢复时先比较翻转状态，必要时执行翻转，再调整角度，并分别回读确认。旧记录和未回报翻转状态时保存的记录仅恢复角度，页面会提示。 [云台角度协议](https://opencapture.org/openinstacine/docs/devices/luna-ultra/controls/#absolute-angle) [设备选项协议定义](https://github.com/iliakonnov/insta360-nas/blob/b78dddb9cd9bc2cf632871646c6f5af238e582d4/insta360-server/insta360_messages.proto#L6259)
 - 底部「相册」页签的照片墙交互参考 PhotoAssistant。照片按拍摄日期分组，新日期在前，支持勾选、整组全选与全选/取消全选，以及预览与从相机删除（不写入手机相册）。内置与 SD 卡分段切换，SD 可用性按相机回读。列表用 cmd 13 分页和 cmd 38 元数据，缩略图用 cmd 11 NV12 经 OpenCine 公共编码器转 JPEG，按 URI 合并请求并缓存。预览时流式下载 JPG/DNG/MP4 并校验魔数；`LIV_` 实况照片解析尾部嵌入的运动视频并支持播放。标准画质照片显示「弱」角标，RAW 与实况另有角标。删除走 cmd 12。浏览期间持有控制独占锁，保持实况和拍摄状态。官方 App 切入相册时发送 cmd 118 {1:1}，相机会收起云台。LunaScope 在原连接上读取列表、缩略图和原片，关闭时释放锁。不同固件对拍摄状态下 HTTP 原片的访问仍需真机验证。 [媒体协议实测](https://opencapture.org/openinstacine/docs/devices/luna-ultra/media/)
 - 连接健壮性沿用 OpenCine 后端：BLE 引导唤醒相机 Wi-Fi、2 秒心跳、热点加入重试与串口校验。意外断线后 App 在约 45 秒预算内沿上次路由自动重连，保留已选相机与记忆；超预算显示"重试连接"，回到前台自动再试；用户主动断开不重连。云台休眠按官方做法发 cmd 118 {1:5} 唤醒并回读确认：拍摄视图内自动唤醒，相册独占期间不打断，控制台另有手动唤醒按钮。参见 [连接与重连](https://opencapture.org/openinstacine/docs/devices/luna-ultra/connection/) 和 [云台唤醒](https://opencapture.org/openinstacine/docs/devices/luna-ultra/controls/#gimbal-wake)。
-- 真机回归需核对普通视频与各种照片组合的回读，确认模式切换和拍照结果。JPG+RAW 拍照应同时得到 DNG 与 JPEG，切回 JPG 后回读省略 type 25。保存两组不同参数并分别套用，验证左滑只删除选中预设。保存两次云台位置，确认恢复使用后一次位置。核对断线、写卡和相机更换时的状态。打开相机相册核对内置/SD 列表与缩略图、日期分组、RAW 角标与 `LIV_` 实况预览，勾选后删除 JPG、RAW、实况与视频并确认机内文件消失；打开和关闭相册前确认云台偏离中心，期间姿态应保持，返回后实况可继续使用。验证浏览中断线后恢复实况。关闭相机 Wi-Fi 或走远触发断线，确认自动重连恢复实况、重试入口可用、主动断开不重连；云台休眠后确认自动或手动唤醒成功且摇杆恢复可用。
+- 真机回归需核对普通视频与各种照片组合的回读，确认模式切换和拍照结果。JPG+RAW 拍照应同时得到 DNG 与 JPEG，切回 JPG 后回读省略 type 25。保存两组不同参数并分别套用，验证左滑只删除选中的参数保存。保存两次云台位置，确认恢复使用后一次位置。核对断线、写卡和相机更换时的状态。打开相机相册核对内置/SD 列表与缩略图、日期分组、RAW 角标与 `LIV_` 实况预览，勾选后删除 JPG、RAW、实况与视频并确认机内文件消失；打开和关闭相册前确认云台偏离中心，期间姿态应保持，返回后实况可继续使用。验证浏览中断线后恢复实况。关闭相机 Wi-Fi 或走远触发断线，确认自动重连恢复实况、重试入口可用、主动断开不重连；云台休眠后确认自动或手动唤醒成功且摇杆恢复可用。
 
 ## 新增 Luna 机型
 
@@ -61,7 +62,7 @@ xcodebuild -project LunaScope.xcodeproj -scheme LunaScope \
 | `zoomStops`、`modes.*.zoom`、`modes.*.zoomOverrides` | 定义快捷档位、模式范围和视频规格例外。用 `maximum` 表示连续变焦，`fixedStops` 表示仅可选固定档位，`null` 表示关闭。多镜头连续变焦可用按升序排列的 `recordingLensStarts` 限制录制中的镜头切换。 |
 | `gimbalModes`、`detachableScreen` | 定义可用的云台模式与独立屏幕电量显示。空云台列表会隐藏云台控制。 |
 
-蓝牙广播名用于发现阶段显示。蓝牙授权和 Wi-Fi 握手从同一组 JSON 取得支持名单，配对时仍校验加密身份和 Wi-Fi 接力的机身序列号。预设记录来源机型，应用前按当前机型限制筛选可写入的设置。
+蓝牙广播名用于发现阶段显示。蓝牙授权和 Wi-Fi 握手从同一组 JSON 取得支持名单，配对时仍校验加密身份和 Wi-Fi 接力的机身序列号。参数保存只记录通用拍摄字段，不绑定机型；套用时按当前相机逐项写入，不支持的项保持不变并提示。
 
  Insta360 Luna 系列相机的公开能力以官方规格为依据。Pro 的固件型号字符串和控制编号沿用现有 Luna 协议适配假设，待真机确认。Pro 超清竖幅照片的协议编号尚未取得，配置先列出有协议编号依据的规格。 [官方拍摄规格](https://onlinemanual.insta360.com/lunaultra/zh-cn/specs/shooting) [OpenInstaCine 规格记录](https://opencapture.org/openinstacine/docs/devices/luna-ultra/modes/)
 
@@ -70,5 +71,5 @@ xcodebuild -project LunaScope.xcodeproj -scheme LunaScope \
 1. 逐台连接 Insta360 Luna 系列相机，确认界面显示正确机型，并核对内置存储与插卡状态分别可读取。
 2. 在慢门拍照、全景合成和停止录像写卡时观察预览，确认忙碌提示以及相机空闲后的画面恢复。分别在拍摄中和空闲时切到后台再返回。
 3. 锁屏核对实时活动，点按回到 App 后保留原页签。主动断开后确认实时活动结束。
-4. 拍摄页旋转至横屏与竖屏，在预览和全屏间来回切换，确认画面与变焦、云台和快门操作恢复正常。选择标准照片后开关实况照片，核对机身状态、`LIV_` 原片和预设恢复，再验证关闭后可以设置超清照片。
+4. 拍摄页旋转至横屏与竖屏，在预览和全屏间来回切换，确认画面与变焦、云台和快门操作恢复正常。选择标准照片后开关实况照片，核对机身状态、`LIV_` 原片和参数保存恢复，再验证关闭后可以设置超清照片。
 5. 用机身翻转到自拍朝向，用摇杆偏离回中位置后记忆云台。翻回另一侧后恢复，确认预览朝向和构图都一致。再交换两侧重复，确认连续恢复同一记录只在需要时翻转。
