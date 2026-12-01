@@ -242,6 +242,28 @@ final class CameraAlbumTests: XCTestCase {
         model.updateContext(cameraID: cameraID, connected: true, active: false)
     }
 
+    /// 多选传输按拍摄时间从早到晚，不按网格上的新到旧。
+    @MainActor
+    func testTransferStartsWithTheEarliestSelectedPhoto() async throws {
+        let newer = CameraAlbumItem(file: LunaMediaFile(
+            uri: "/DCIM/Camera01/IMG_20260818_184246_00_001.jpg"))
+        let older = CameraAlbumItem(file: LunaMediaFile(
+            uri: "/DCIM/Camera01/IMG_20260818_120000_00_002.jpg"))
+        let service = AlbumAccessStub(items: [newer, older])
+        let model = CameraAlbumModel(camera: CameraController(), service: service)
+        let cameraID = UUID()
+        model.updateContext(cameraID: cameraID, connected: true, active: true)
+        try await waitFor { model.hasSnapshot && !model.loading }
+        XCTAssertEqual(model.sections.flatMap(\.items).map(\.uri), [newer.uri, older.uri])
+
+        model.toggleSelectionMode()
+        model.toggleGroup([newer.id, older.id])
+        model.transferSelected()
+        try await waitFor { !model.transferring && service.exported.count == 2 }
+        XCTAssertEqual(service.exported.map(\.uri), [older.uri, newer.uri])
+        model.updateContext(cameraID: cameraID, connected: true, active: false)
+    }
+
     @MainActor
     func testFirstPageAppearsBeforeTheRestAndSelectAllExtends() async throws {
         let first = CameraAlbumItem(file: LunaMediaFile(uri: "/DCIM/IMG_20260818_184246_00_001.jpg"))

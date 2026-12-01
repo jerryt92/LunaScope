@@ -179,6 +179,7 @@ struct CameraAlbumView: View {
                 selected: model.selection,
                 selectionMode: model.isSelecting,
                 isInteractionLocked: model.deleting || model.transferring || preview != nil,
+                isScrollLocked: model.deleting || preview != nil,
                 dataVersion: model.dataVersion,
                 gridColumnCount: min(max(columnCount, 3), 8),
                 bottomContentInset: gridInset,

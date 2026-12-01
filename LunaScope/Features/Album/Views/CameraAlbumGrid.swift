@@ -10,6 +10,8 @@ struct CameraAlbumGrid: UIViewRepresentable {
     let selected: Set<String>
     let selectionMode: Bool
     let isInteractionLocked: Bool
+    /// 删除和预览时连滚动一起停。传输只锁选择，网格仍可滑动。
+    let isScrollLocked: Bool
     let dataVersion: Int
     let gridColumnCount: Int
     /// 底部滚动留白，让最后一排照片可以滑到悬浮按钮之上。
@@ -149,7 +151,8 @@ struct CameraAlbumGrid: UIViewRepresentable {
             coordinator.finishContinuousSelection(commit: true)
         }
 
-        collectionView.isUserInteractionEnabled = !isInteractionLocked
+        collectionView.isScrollEnabled = !isScrollLocked
+        collectionView.isUserInteractionEnabled = !isScrollLocked
         collectionView.allowsSelection = !isInteractionLocked
         collectionView.allowsMultipleSelection = selectionMode && !isInteractionLocked
         collectionView.allowsMultipleSelectionDuringEditing = selectionMode && !isInteractionLocked
@@ -635,7 +638,10 @@ struct CameraAlbumGrid: UIViewRepresentable {
                     ? CameraAlbumDateFormatter.dayTitle(for: section.key) : String(localized: "album.date.unknown")),
                 selected: selected,
                 isSelectionMode: selectionMode,
-                onToggle: { [weak self] in self?.onToggleDateGroup?($0) },
+                onToggle: { [weak self] ids in
+                    guard let self, !self.isInteractionLocked else { return }
+                    self.onToggleDateGroup?(ids)
+                },
                 animated: animated
             )
         }

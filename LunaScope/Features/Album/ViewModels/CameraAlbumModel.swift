@@ -416,10 +416,11 @@ final class CameraAlbumModel {
     }
 
     /// 把已选照片写入系统照片的 LunaScope 相册。文件仍留在相机里。
+    /// 网格按新到旧排列，传输从所选里最早的一张开始。
     func transferSelected() {
         let selected = selection
-        let items = sections.flatMap(\.items).filter { selected.contains($0.id) }
-        transfer(items, clearSelection: true)
+        let items = sections.flatMap(\.items).filter { selected.contains($0.id) }.reversed()
+        transfer(Array(items), clearSelection: true)
     }
 
     /// 把预览中的这一张写入系统相册。配有 RAW 时 JPG 和 DNG 分开保存。
