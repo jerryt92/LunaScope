@@ -12,6 +12,10 @@ nonisolated struct CameraAlbumLivePhotoFiles: Sendable {
 
 /// 把相机实况 JPEG 拆成静帧和配对视频。拆不出动态视频时返回 nil。
 nonisolated enum CameraAlbumLivePhotoPackage {
+    private typealias ReadyBuffer = CMReadySampleBuffer<CMSampleBuffer.DynamicContent>
+    private typealias SampleProvider = AVAssetReaderOutput.Provider<ReadyBuffer>
+    private typealias SampleReceiver = AVAssetWriterInput.SampleBufferReceiver
+
     /// 从实况 JPEG 拆出静帧和配对视频。没有内嵌动态视频时返回 nil。
     static func make(from jpeg: CameraMediaFile) async throws -> CameraAlbumLivePhotoFiles? {
         guard let motionURL = try CameraAlbumMotionPhoto.extractMotionVideo(from: jpeg.url) else { return nil }
@@ -68,44 +72,71 @@ nonisolated enum CameraAlbumLivePhotoPackage {
         writer.metadata = [content]
 
         let videoOutput = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: nil)
-        videoOutput.alwaysCopiesSampleData = false
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: nil)
-        videoInput.expectsMediaDataInRealTime = false
         videoInput.transform = transform
         guard reader.canAdd(videoOutput), writer.canAdd(videoInput) else {
             throw ConsolePhotoSaverError.albumFailed
         }
-        reader.add(videoOutput)
-        writer.add(videoInput)
+        // 接收器由各自的任务持有；SDK 类型尚未标注 Sendable。
+        nonisolated(unsafe) let videoSamples = reader.outputProvider(for: videoOutput)
+        nonisolated(unsafe) let videoReceiver = writer.inputReceiver(for: videoInput)
 
-        var audioPair: (AVAssetReaderTrackOutput, AVAssetWriterInput)?
+        nonisolated(unsafe) let audioSamples: SampleProvider?
+        nonisolated(unsafe) let audioReceiver: SampleReceiver?
         if let audioTrack {
             let output = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: nil)
-            output.alwaysCopiesSampleData = false
             let input = AVAssetWriterInput(mediaType: .audio, outputSettings: nil)
-            input.expectsMediaDataInRealTime = false
             if reader.canAdd(output), writer.canAdd(input) {
-                reader.add(output)
-                writer.add(input)
-                audioPair = (output, input)
+                audioSamples = reader.outputProvider(for: output)
+                audioReceiver = writer.inputReceiver(for: input)
+            } else {
+                audioSamples = nil
+                audioReceiver = nil
             }
+        } else {
+            audioSamples = nil
+            audioReceiver = nil
         }
 
-        guard let metadata = stillImageMetadataTrack() else { throw ConsolePhotoSaverError.albumFailed }
-        guard writer.canAdd(metadata.input) else { throw ConsolePhotoSaverError.albumFailed }
-        writer.add(metadata.input)
+        guard let metadataInput = stillImageMetadataTrack() else { throw ConsolePhotoSaverError.albumFailed }
+        guard writer.canAdd(metadataInput) else { throw ConsolePhotoSaverError.albumFailed }
+        nonisolated(unsafe) let metadataReceiver = writer.inputMetadataReceiver(for: metadataInput)
 
         var succeeded = false
         defer { if !succeeded { try? FileManager.default.removeItem(at: staged) } }
-        try await finish(
-            reader: reader, writer: writer, videoOutput: videoOutput, videoInput: videoInput,
-            audio: audioPair, metadata: metadata, stillTime: stillTime)
+        do {
+            try reader.start()
+            try writer.start()
+            writer.startSession(atSourceTime: .zero)
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    try await copyTrack(from: videoSamples, to: videoReceiver)
+                }
+                if let audioSamples, let audioReceiver {
+                    group.addTask {
+                        try await copyTrack(from: audioSamples, to: audioReceiver)
+                    }
+                }
+                group.addTask {
+                    try await appendStillImageTime(metadataReceiver, at: stillTime)
+                }
+                try await group.waitForAll()
+            }
+            await writer.finishWriting()
+            guard writer.status == .completed else {
+                throw writer.error ?? ConsolePhotoSaverError.albumFailed
+            }
+        } catch {
+            reader.cancelReading()
+            writer.cancelWriting()
+            throw error
+        }
         succeeded = true
         return CameraMediaFile(url: staged)
     }
 
     /// 静帧时间轨道。Photos 靠它把视频认成实况的动态部分。
-    private static func stillImageMetadataTrack() -> (input: AVAssetWriterInput, adaptor: AVAssetWriterInputMetadataAdaptor)? {
+    private static func stillImageMetadataTrack() -> AVAssetWriterInput? {
         let specification: [String: Any] = [
             kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier as String:
                 "mdta/com.apple.quicktime.still-image-time",
@@ -119,162 +150,26 @@ nonisolated enum CameraAlbumLivePhotoPackage {
             metadataSpecifications: [specification] as CFArray,
             formatDescriptionOut: &description
         ) == 0, let description else { return nil }
-        let input = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: description)
-        input.expectsMediaDataInRealTime = false
-        return (input, AVAssetWriterInputMetadataAdaptor(assetWriterInput: input))
-    }
-
-    /// 等视频、音频和静帧时间都写完再结束文件。
-    private static func finish(
-        reader: AVAssetReader,
-        writer: AVAssetWriter,
-        videoOutput: AVAssetReaderTrackOutput,
-        videoInput: AVAssetWriterInput,
-        audio: (AVAssetReaderTrackOutput, AVAssetWriterInput)?,
-        metadata: (input: AVAssetWriterInput, adaptor: AVAssetWriterInputMetadataAdaptor),
-        stillTime: CMTime
-    ) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let queue = DispatchQueue(label: "lunascope.livephoto")
-            let gate = LivePhotoWriteGate(continuation: continuation)
-            guard writer.startWriting(), reader.startReading() else {
-                gate.resume(writer.error ?? reader.error ?? ConsolePhotoSaverError.albumFailed)
-                return
-            }
-            writer.startSession(atSourceTime: .zero)
-            let group = DispatchGroup()
-            pump(metadata.input, reader: reader, writer: writer, group: group, queue: queue, gate: gate) {
-                appendStillImageTime(metadata.adaptor, at: stillTime)
-            }
-            pump(videoOutput, into: videoInput, reader: reader, writer: writer, group: group, queue: queue, gate: gate)
-            if let audio {
-                pump(audio.0, into: audio.1, reader: reader, writer: writer, group: group, queue: queue, gate: gate)
-            }
-            group.notify(queue: queue) {
-                guard !gate.isFailed else { return }
-                writer.finishWriting {
-                    if writer.status == .completed {
-                        gate.resume(nil)
-                    } else {
-                        gate.resume(writer.error ?? ConsolePhotoSaverError.albumFailed)
-                    }
-                }
-            }
-        }
-    }
-
-    /// 元数据轨只写一次静帧时间。失败先作废写入，再让等待方返回。
-    private static func pump(
-        _ input: AVAssetWriterInput,
-        reader: AVAssetReader,
-        writer: AVAssetWriter,
-        group: DispatchGroup,
-        queue: DispatchQueue,
-        gate: LivePhotoWriteGate,
-        write: @escaping () -> Bool
-    ) {
-        group.enter()
-        var finished = false
-        input.requestMediaDataWhenReady(on: queue) {
-            guard !finished, input.isReadyForMoreMediaData else { return }
-            finished = true
-            if !write() {
-                reader.cancelReading()
-                writer.cancelWriting()
-                input.markAsFinished()
-                gate.fail(ConsolePhotoSaverError.albumFailed)
-                group.leave()
-                return
-            }
-            input.markAsFinished()
-            group.leave()
-        }
+        return AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: description)
     }
 
     /// 把一条轨道的样本原样写入，直到读完。
-    private static func pump(
-        _ output: AVAssetReaderTrackOutput,
-        into input: AVAssetWriterInput,
-        reader: AVAssetReader,
-        writer: AVAssetWriter,
-        group: DispatchGroup,
-        queue: DispatchQueue,
-        gate: LivePhotoWriteGate
-    ) {
-        group.enter()
-        var finished = false
-        input.requestMediaDataWhenReady(on: queue) {
-            guard !finished else { return }
-            while input.isReadyForMoreMediaData {
-                if gate.isFailed || reader.status != .reading {
-                    finished = true
-                    input.markAsFinished()
-                    group.leave()
-                    return
-                }
-                guard let sample = output.copyNextSampleBuffer() else {
-                    finished = true
-                    input.markAsFinished()
-                    group.leave()
-                    return
-                }
-                if !input.append(sample) {
-                    finished = true
-                    reader.cancelReading()
-                    writer.cancelWriting()
-                    input.markAsFinished()
-                    gate.fail(writer.error ?? reader.error ?? ConsolePhotoSaverError.albumFailed)
-                    group.leave()
-                    return
-                }
-            }
+    private static func copyTrack(from provider: SampleProvider, to receiver: SampleReceiver) async throws {
+        while let sample = try await provider.next() {
+            try await receiver.append(sample)
         }
+        receiver.finish()
     }
 
     /// 在动态视频中点标记这张静帧对应的时刻。
-    private static func appendStillImageTime(_ adaptor: AVAssetWriterInputMetadataAdaptor, at time: CMTime) -> Bool {
+    private static func appendStillImageTime(_ receiver: AVAssetWriterInput.MetadataReceiver, at time: CMTime) async throws {
         let item = AVMutableMetadataItem()
         item.key = "com.apple.quicktime.still-image-time" as NSString
         item.keySpace = .quickTimeMetadata
         item.value = 0 as NSNumber
         item.dataType = "com.apple.metadata.datatype.int8"
         let range = CMTimeRange(start: time, duration: CMTime(value: 1, timescale: 600))
-        return adaptor.append(AVTimedMetadataGroup(items: [item], timeRange: range))
-    }
-}
-
-/// 保证写入完成回调只恢复一次。
-private nonisolated final class LivePhotoWriteGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Void, Error>?
-    private var failed = false
-
-    init(continuation: CheckedContinuation<Void, Error>) {
-        self.continuation = continuation
-    }
-
-    var isFailed: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return failed
-    }
-
-    /// 成功或失败都只恢复一次。失败会挡住随后的完成回调。
-    func resume(_ error: Error?) {
-        lock.lock()
-        let pending = continuation
-        continuation = nil
-        if error != nil { failed = true }
-        lock.unlock()
-        if let error {
-            pending?.resume(throwing: error)
-        } else {
-            pending?.resume()
-        }
-    }
-
-    /// 写入失败时恢复等待方，并阻止随后的完成回调再报成功。
-    func fail(_ error: Error) {
-        resume(error)
+        try await receiver.append(AVTimedMetadataGroup(items: [item], timeRange: range))
+        receiver.finish()
     }
 }
