@@ -39,6 +39,8 @@ final class CameraAlbumPagerController: UIViewController, UICollectionViewDataSo
     private var index: Int
     private var pageSize: CGSize = .zero
     private var isClosing = false
+    /// 旋转或尺寸变化期间大于 0。当前页不要摘掉正在播的 AVPlayer。
+    private var playerPreserveCount = 0
     /// 实况按住及松手后短窗口内，吞掉会误触的单击/双击。
     private var suppressesTapUntil: TimeInterval = 0
     private lazy var livePress = UILongPressGestureRecognizer(target: self, action: #selector(handleLivePress(_:)))
@@ -89,11 +91,21 @@ final class CameraAlbumPagerController: UIViewController, UICollectionViewDataSo
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let size = pages.bounds.size
+        guard playerPreserveCount == 0 else { return }
         guard size.width > 0, size.height > 0, size != pageSize else { return }
-        pageSize = size
-        layout.invalidateLayout()
-        pages.layoutIfNeeded()
-        pages.setContentOffset(CGPoint(x: CGFloat(index) * size.width, y: 0), animated: false)
+        alignPage(to: size)
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        playerPreserveCount += 1
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.alignPage(to: size)
+        }, completion: { [weak self] _ in
+            guard let self else { return }
+            self.alignPage(to: self.pages.bounds.size)
+            self.playerPreserveCount -= 1
+        })
     }
 
     func update(_ presentation: CameraAlbumPager) {
@@ -129,6 +141,8 @@ final class CameraAlbumPagerController: UIViewController, UICollectionViewDataSo
     func collectionView(
         _ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath
     ) {
+        // 旋转时当前页的格子可能被判定离屏。播放器还是原来那一个，先留在格子上。
+        if playerPreserveCount > 0, indexPath.item == index { return }
         (cell as? MediaPage)?.setPlayer(nil)
     }
 
@@ -154,6 +168,32 @@ final class CameraAlbumPagerController: UIViewController, UICollectionViewDataSo
 
     private var currentCell: MediaPage? {
         pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaPage
+    }
+
+    /// 格子尺寸变了只挪画面，不新建播放器。
+    private func alignPage(to size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        playerPreserveCount += 1
+        pageSize = size
+        layout.invalidateLayout()
+        pages.layoutIfNeeded()
+        pages.setContentOffset(CGPoint(x: CGFloat(index) * size.width, y: 0), animated: false)
+        reattachActivePlayer()
+        playerPreserveCount -= 1
+    }
+
+    /// 把同一个 AVPlayer 重新挂回当前页，其它格子不再持有它。
+    private func reattachActivePlayer() {
+        guard presentation.items.indices.contains(index) else { return }
+        let path = IndexPath(item: index, section: 0)
+        for case let cell as MediaPage in pages.visibleCells {
+            guard let itemPath = pages.indexPath(for: cell) else { continue }
+            if itemPath == path {
+                configure(cell, at: path)
+            } else {
+                cell.setPlayer(nil)
+            }
+        }
     }
 
     private func settlePage() {
