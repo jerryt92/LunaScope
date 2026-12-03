@@ -43,6 +43,7 @@ final class CameraAlbumPagerController: UIViewController, UICollectionViewDataSo
     /// 实况按住及松手后短窗口内，吞掉会误触的单击/双击。
     private var suppressesTapUntil: TimeInterval = 0
     private lazy var livePress = UILongPressGestureRecognizer(target: self, action: #selector(handleLivePress(_:)))
+    private lazy var livePressFeedback = UIImpactFeedbackGenerator(style: .light, view: view)
 
     init(presentation: CameraAlbumPager) {
         self.presentation = presentation
@@ -236,6 +237,7 @@ final class CameraAlbumPagerController: UIViewController, UICollectionViewDataSo
         case .began:
             guard presentation.allowsLivePhotoPress, !isClosing else { return }
             suppressesTapUntil = .greatestFiniteMagnitude
+            livePressFeedback.impactOccurred()
             presentation.onLivePhotoPressChanged(true)
         case .ended, .cancelled, .failed:
             guard suppressesTapUntil == .greatestFiniteMagnitude else { return }
