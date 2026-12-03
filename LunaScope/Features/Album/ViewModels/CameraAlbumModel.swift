@@ -283,17 +283,8 @@ final class CameraAlbumModel {
     }
 
     func thumbnail(_ item: CameraAlbumItem, cameraID: UUID?, storage: CameraAlbumStorage) async -> UIImage? {
-        guard let cameraID, self.cameraID == cameraID else { return nil }
+        guard let cameraID, self.cameraID == cameraID, self.storage == storage else { return nil }
         return await service.thumbnail(item, cameraID: cameraID, storage: storage)
-    }
-
-    func cachedThumbnail(_ item: CameraAlbumItem, in session: CameraAlbumPreviewSession) -> UIImage? {
-        service.cachedThumbnail(item, cameraID: session.cameraID, storage: session.storage)
-    }
-
-    func cachedThumbnail(_ item: CameraAlbumItem, cameraID: UUID?, storage: CameraAlbumStorage) -> UIImage? {
-        guard let cameraID else { return nil }
-        return service.cachedThumbnail(item, cameraID: cameraID, storage: storage)
     }
 
     func previewSession(startingAt item: CameraAlbumItem) -> CameraAlbumPreviewSession? {

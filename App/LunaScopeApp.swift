@@ -6,7 +6,10 @@ struct LunaScopeApp: App {
     @StateObject private var connection = CameraConnectionLifetime()
     @Environment(\.scenePhase) private var scenePhase
 
-    init() { AppLog.install() }
+    init() {
+        CameraMediaWorkspace.prepareAtLaunch()
+        AppLog.install()
+    }
 
     var body: some Scene {
         WindowGroup {

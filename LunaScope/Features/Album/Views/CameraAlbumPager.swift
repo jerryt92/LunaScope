@@ -10,7 +10,6 @@ struct CameraAlbumPager: UIViewControllerRepresentable {
     let player: AVPlayer?
     /// 当前页是否支持长按触发实况播放。
     let allowsLivePhotoPress: Bool
-    let poster: (CameraAlbumItem) -> UIImage?
     let onPageChange: (CameraAlbumItem) -> Void
     let onTap: () -> Void
     let onLivePhotoPress: () -> Void
@@ -214,7 +213,7 @@ final class CameraAlbumPagerController: UIViewController, UICollectionViewDataSo
         let active = presentation.activeID == item.id
         cell.accessibilityLabel = item.filename
         cell.canZoom = item.kind != .video
-        cell.setImage((active ? presentation.image : nil) ?? presentation.poster(item))
+        cell.setImage(active ? presentation.image : nil)
         cell.setPlayer(active ? presentation.player : nil)
         cell.onZoom = { [weak self, weak cell] zoomed in
             guard let self, cell === self.currentCell else { return }

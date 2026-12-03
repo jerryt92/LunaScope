@@ -192,7 +192,6 @@ struct CameraAlbumView: View {
                 onToggleDateGroup: model.toggleGroup,
                 onPreview: { preview = model.previewSession(startingAt: $0) },
                 thumbnailRevision: model.thumbnailRevision,
-                cachedThumbnail: { model.cachedThumbnail($0, cameraID: cameraID, storage: storage) },
                 loadThumbnail: { await model.thumbnail($0, cameraID: cameraID, storage: storage) },
                 registerItemProgress: { model.onGridItemProgress = $0 },
                 unregisterItemProgress: { model.onGridItemProgress = nil }

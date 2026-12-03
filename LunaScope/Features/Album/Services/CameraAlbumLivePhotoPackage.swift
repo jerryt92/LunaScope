@@ -37,17 +37,16 @@ nonisolated enum CameraAlbumLivePhotoPackage {
         properties[kCGImagePropertyMakerAppleDictionary as String] = maker
         properties[kCGImageDestinationLossyCompressionQuality as String] = 1.0
 
-        let staged = FileManager.default.temporaryDirectory
-            .appendingPathComponent("LunaScope-Still-\(UUID().uuidString).jpg")
+        let staged = try CameraMediaWorkspace.newURL(extension: "jpg")
+        let file = CameraMediaFile(url: staged)
         guard let destination = CGImageDestinationCreateWithURL(
             staged as CFURL, UTType.jpeg.identifier as CFString, 1, nil
         ) else { throw ConsolePhotoSaverError.albumFailed }
         CGImageDestinationAddImageFromSource(destination, source, 0, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else {
-            try? FileManager.default.removeItem(at: staged)
             throw ConsolePhotoSaverError.albumFailed
         }
-        return CameraMediaFile(url: staged)
+        return file
     }
 
     /// 把运动视频封装成带内容标识和静帧时间的 MOV，Photos 才能把它认成实况。
@@ -61,8 +60,8 @@ nonisolated enum CameraAlbumLivePhotoPackage {
         let stillTime = duration.isValid && duration.seconds > 0
             ? CMTimeMultiplyByFloat64(duration, multiplier: 0.5) : .zero
 
-        let staged = FileManager.default.temporaryDirectory
-            .appendingPathComponent("LunaScope-Live-\(UUID().uuidString).mov")
+        let staged = try CameraMediaWorkspace.newURL(extension: "mov")
+        let file = CameraMediaFile(url: staged)
         let reader = try AVAssetReader(asset: asset)
         let writer = try AVAssetWriter(url: staged, fileType: .mov)
         let content = AVMutableMetadataItem()
@@ -102,8 +101,6 @@ nonisolated enum CameraAlbumLivePhotoPackage {
         guard writer.canAdd(metadataInput) else { throw ConsolePhotoSaverError.albumFailed }
         nonisolated(unsafe) let metadataReceiver = writer.inputMetadataReceiver(for: metadataInput)
 
-        var succeeded = false
-        defer { if !succeeded { try? FileManager.default.removeItem(at: staged) } }
         do {
             try reader.start()
             try writer.start()
@@ -131,8 +128,7 @@ nonisolated enum CameraAlbumLivePhotoPackage {
             writer.cancelWriting()
             throw error
         }
-        succeeded = true
-        return CameraMediaFile(url: staged)
+        return file
     }
 
     /// 静帧时间轨道。Photos 靠它把视频认成实况的动态部分。

@@ -7,7 +7,7 @@ struct AdvancedSettingsView: View {
         ConsoleCommandPreferences.defaultRetryLimit
     @AppStorage(ConsoleCommandPreferences.confirmTimeoutKey) private var confirmTimeoutSeconds =
         ConsoleCommandPreferences.defaultConfirmTimeoutSeconds
-    @State private var archive: URL?
+    @State private var archive: LunaScopeDiagnosticExport?
     @State private var preparing = false
     @State private var error: String?
     @State private var showsRestoreConfirmation = false
@@ -52,7 +52,9 @@ struct AdvancedSettingsView: View {
             Section {
                 if preparing { ProgressView("settings.diagnostics.preparing") }
                 else if let archive {
-                    ShareLink(item: archive) { Label("settings.diagnostics.share", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: archive, preview: SharePreview(archive.filename)) {
+                        Label("settings.diagnostics.share", systemImage: "square.and.arrow.up")
+                    }
                 }
                 Button("settings.diagnostics.create", action: prepare).disabled(preparing)
             } header: {
@@ -95,7 +97,7 @@ struct AdvancedSettingsView: View {
         confirmTimeoutSeconds = ConsoleCommandPreferences.defaultConfirmTimeoutSeconds
     }
 
-    /// 仅由用户请求时生成临时归档，交给系统分享面板选择目的地。
+    /// 仅由用户请求时生成内存中的诊断归档。
     private func prepare() {
         preparing = true
         Task {

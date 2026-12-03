@@ -5,7 +5,7 @@ import XCTest
 
 final class CameraAlbumTests: XCTestCase {
     @MainActor
-    func testBusyPreviewKeepsCatalogThumbnailAndSelectionWhileRefreshWaits() async throws {
+    func testBusyPreviewKeepsCatalogAndSelectionWhileRefreshWaits() async throws {
         let photo = CameraAlbumItem(file: LunaMediaFile(uri: "/DCIM/IMG_1.jpg"))
         let service = AlbumAccessStub(items: [photo])
         let model = CameraAlbumModel(camera: CameraController(), service: service)
@@ -18,7 +18,6 @@ final class CameraAlbumTests: XCTestCase {
         model.toggleGroup(model.selectableIdentifiers)
         let session = try XCTUnwrap(model.previewSession(startingAt: photo))
         let dataVersion = model.dataVersion
-        let before = model.cachedThumbnail(photo, in: session)
         service.shouldWait = true
         model.retry()
         var previewBusy = false
@@ -30,7 +29,6 @@ final class CameraAlbumTests: XCTestCase {
         XCTAssertEqual(model.sections.flatMap(\.items), [photo])
         XCTAssertEqual(model.dataVersion, dataVersion)
         XCTAssertEqual(model.selection, [photo.id])
-        XCTAssertTrue(model.cachedThumbnail(photo, in: session) === before)
 
         service.shouldWait = false
         guard case .image(let image) = try await preview.value else { return XCTFail("Expected a photo preview") }
@@ -438,7 +436,6 @@ private final class AlbumAccessStub: CameraAlbumAccess {
         pending?.resume(returning: items)
     }
 
-    func cachedThumbnail(_ item: CameraAlbumItem, cameraID: UUID, storage: CameraAlbumStorage) -> UIImage? { image }
     func thumbnail(_ item: CameraAlbumItem, cameraID: UUID, storage: CameraAlbumStorage) async -> UIImage? { image }
 
     func preview(_ item: CameraAlbumItem, onBusy: (Bool) -> Void) async throws -> CameraAlbumPreviewMedia {

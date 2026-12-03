@@ -117,9 +117,8 @@ nonisolated final class CameraMediaFile: Sendable {
 
     /// 移到以相机原名命名的临时文件。系统相册用路径里的文件名，不用随机名。
     func named(_ filename: String) throws -> CameraMediaFile {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("LunaScope-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = try CameraMediaWorkspace.newURL()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         let destination = directory.appendingPathComponent(Self.sanitizedFilename(filename))
         do {
             try FileManager.default.moveItem(at: url, to: destination)
@@ -150,8 +149,10 @@ final class CameraMediaDownload {
     private let progressDelegate: AlbumDownloadDelegate
     private let download: ((URL) async throws -> (URL, URLResponse))?
 
-    init(download: ((URL) async throws -> (URL, URLResponse))? = nil) {
-        let configuration = URLSessionConfiguration.ephemeral
+    init(configuration: URLSessionConfiguration = .ephemeral,
+         download: ((URL) async throws -> (URL, URLResponse))? = nil) {
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 600
         let progressDelegate = AlbumDownloadDelegate()
@@ -159,6 +160,8 @@ final class CameraMediaDownload {
         mediaSession = URLSession(configuration: configuration, delegate: progressDelegate, delegateQueue: nil)
         self.download = download
     }
+
+    deinit { mediaSession.invalidateAndCancel() }
 
     /// `progress` 是这一份文件已收到的字节比例，约每 1% 回调一次。
     func file(
@@ -170,34 +173,44 @@ final class CameraMediaDownload {
         guard ["jpg", "jpeg", "dng", "mp4"].contains(ext),
               let url = Self.mediaURL(uri, host: host) else { throw ConsolePhotoSaverError.invalidURI }
         let knownBytes = expectedBytes.flatMap { $0 <= UInt64(Int64.max) ? Int64($0) : nil }
-        let (downloaded, response) = try await fetch(url, knownBytes: knownBytes, progress: progress)
-        defer { try? FileManager.default.removeItem(at: downloaded) }
         try Task.checkCancellation()
-        try Self.validate(response: response, url: url, fileURL: downloaded, ext: ext)
-        let staged = FileManager.default.temporaryDirectory
-            .appendingPathComponent("LunaScope-\(UUID().uuidString).\(ext)")
-        try FileManager.default.moveItem(at: downloaded, to: staged)
+        let file = CameraMediaFile(url: try CameraMediaWorkspace.newURL(extension: ext))
+        let response: URLResponse
+        if let download {
+            let (downloaded, injectedResponse) = try await download(url)
+            defer { try? FileManager.default.removeItem(at: downloaded) }
+            try Task.checkCancellation()
+            try FileManager.default.moveItem(at: downloaded, to: file.url)
+            response = injectedResponse
+        } else {
+            response = try await fetch(url, to: file.url, knownBytes: knownBytes, progress: progress)
+        }
+        try Task.checkCancellation()
+        try Self.validate(response: response, url: url, fileURL: file.url, ext: ext)
         progress?(1)
-        return CameraMediaFile(url: staged)
+        return file
     }
 
     private func fetch(
-        _ url: URL, knownBytes: Int64?, progress: (@MainActor (Double) -> Void)?
-    ) async throws -> (URL, URLResponse) {
-        if let download { return try await download(url) }
+        _ url: URL, to destination: URL, knownBytes: Int64?, progress: (@MainActor (Double) -> Void)?
+    ) async throws -> URLResponse {
+        guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
+            throw ConsolePhotoSaverError.downloadFailed
+        }
+        let handle = try FileHandle(forWritingTo: destination)
         let callback = progress
         let report: @Sendable (Double) -> Void = { fraction in
             Task { @MainActor in callback?(fraction) }
         }
-        let task = mediaSession.downloadTask(with: url)
+        let task = mediaSession.dataTask(with: url)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 progressDelegate.track(
-                    task, knownBytes: knownBytes, onProgress: progress == nil ? nil : report,
+                    task, handle: handle, knownBytes: knownBytes, onProgress: progress == nil ? nil : report,
                     continuation: continuation)
             }
-        } onCancel: {
-            task.cancel()
+        } onCancel: { [progressDelegate] in
+            progressDelegate.cancel(task)
         }
     }
 
@@ -321,73 +334,92 @@ struct SystemPhotoLibrary: PhotoLibraryAccess {
     }
 }
 
-/// 屏蔽跳转，按已下载字节回报这一份文件的进度，并在结束时交出临时文件。
-private nonisolated final class AlbumDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+/// 分块把相机响应写入操作自己的工作文件，避免 URLSession 另建下载临时文件。
+private nonisolated final class AlbumDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private struct Transfer {
-        let continuation: CheckedContinuation<(URL, URLResponse), Error>
+        let continuation: CheckedContinuation<URLResponse, Error>
+        let handle: FileHandle
         let knownBytes: Int64?
         let onProgress: (@Sendable (Double) -> Void)?
+        var received: Int64 = 0
         var lastReported = -1.0
-        var resumed = false
     }
 
     private let lock = NSLock()
     private var transfers: [Int: Transfer] = [:]
 
-    /// 登记这一次下载并开始传输。完成或失败只会恢复一次。
     func track(
-        _ task: URLSessionDownloadTask, knownBytes: Int64?, onProgress: (@Sendable (Double) -> Void)?,
-        continuation: CheckedContinuation<(URL, URLResponse), Error>
+        _ task: URLSessionDataTask, handle: FileHandle, knownBytes: Int64?,
+        onProgress: (@Sendable (Double) -> Void)?,
+        continuation: CheckedContinuation<URLResponse, Error>
     ) {
         lock.lock()
+        guard !Task.isCancelled else {
+            lock.unlock()
+            try? handle.close()
+            task.cancel()
+            continuation.resume(throwing: CancellationError())
+            return
+        }
         transfers[task.taskIdentifier] = Transfer(
-            continuation: continuation, knownBytes: knownBytes, onProgress: onProgress)
+            continuation: continuation, handle: handle, knownBytes: knownBytes, onProgress: onProgress)
         lock.unlock()
         task.resume()
     }
 
-    func urlSession(
-        _ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
-        totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64
-    ) {
-        lock.lock()
-        guard var transfer = transfers[downloadTask.taskIdentifier] else {
-            lock.unlock()
-            return
-        }
-        let expected = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : (transfer.knownBytes ?? 0)
-        guard expected > 0, totalBytesWritten >= 0 else {
-            lock.unlock()
-            return
-        }
-        let fraction = min(1, Double(totalBytesWritten) / Double(expected))
-        guard fraction >= 1 || fraction - transfer.lastReported >= 0.01 else {
-            lock.unlock()
-            return
-        }
-        transfer.lastReported = fraction
-        transfers[downloadTask.taskIdentifier] = transfer
-        let report = transfer.onProgress
-        lock.unlock()
-        report?(fraction)
+    func cancel(_ task: URLSessionDataTask) {
+        let isTracked = lock.withLock { transfers[task.taskIdentifier] != nil }
+        if isTracked { task.cancel() }
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        let staged = FileManager.default.temporaryDirectory
-            .appendingPathComponent("LunaScope-Download-\(UUID().uuidString)")
-        do {
-            try FileManager.default.moveItem(at: location, to: staged)
-        } catch {
-            finish(downloadTask, result: .failure(error))
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            finish(dataTask, result: .failure(ConsolePhotoSaverError.downloadFailed))
+            completionHandler(.cancel)
             return
         }
-        let response = downloadTask.response ?? URLResponse()
-        finish(downloadTask, result: .success((staged, response)))
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        guard var transfer = transfers[dataTask.taskIdentifier] else {
+            lock.unlock()
+            return
+        }
+        do {
+            try transfer.handle.write(contentsOf: data)
+        } catch {
+            lock.unlock()
+            finish(dataTask, result: .failure(error))
+            dataTask.cancel()
+            return
+        }
+        transfer.received += Int64(data.count)
+        let expected = dataTask.countOfBytesExpectedToReceive > 0
+            ? dataTask.countOfBytesExpectedToReceive : (transfer.knownBytes ?? 0)
+        let fraction = expected > 0 ? min(1, Double(transfer.received) / Double(expected)) : nil
+        let report: Double?
+        if let fraction, fraction < 1, fraction - transfer.lastReported >= 0.01 {
+            transfer.lastReported = fraction
+            report = fraction
+        } else {
+            report = nil
+        }
+        transfers[dataTask.taskIdentifier] = transfer
+        lock.unlock()
+        if let report { transfer.onProgress?(report) }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         if let error {
             finish(task, result: .failure(error))
+        } else if let response = task.response {
+            finish(task, result: .success(response))
+        } else {
+            finish(task, result: .failure(ConsolePhotoSaverError.downloadFailed))
         }
     }
 
@@ -397,18 +429,15 @@ private nonisolated final class AlbumDownloadDelegate: NSObject, URLSessionDownl
         completionHandler(nil)
     }
 
-    private func finish(_ task: URLSessionTask, result: Result<(URL, URLResponse), Error>) {
-        lock.lock()
-        guard var transfer = transfers[task.taskIdentifier], !transfer.resumed else {
-            lock.unlock()
-            return
-        }
-        transfer.resumed = true
-        transfers[task.taskIdentifier] = nil
-        lock.unlock()
-        switch result {
-        case .success(let value): transfer.continuation.resume(returning: value)
-        case .failure(let error): transfer.continuation.resume(throwing: error)
+    private func finish(_ task: URLSessionTask, result: Result<URLResponse, Error>) {
+        guard let transfer = lock.withLock({ transfers.removeValue(forKey: task.taskIdentifier) }) else { return }
+        do {
+            let response = try result.get()
+            try transfer.handle.close()
+            transfer.continuation.resume(returning: response)
+        } catch {
+            try? transfer.handle.close()
+            transfer.continuation.resume(throwing: error)
         }
     }
 }

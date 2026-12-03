@@ -16,6 +16,42 @@ final class ConsolePhotoSaverTests: XCTestCase {
     }
 
     @MainActor
+    func testStreamingDownloadReleasesWorkspaceOnSuccessAndFailure() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CameraMediaTestProtocol.self]
+        let downloader = CameraMediaDownload(configuration: configuration)
+        let manager = FileManager.default
+        var file: CameraMediaFile? = try await downloader.file(uri: "/success.jpg", host: "192.168.42.1")
+        let url = try XCTUnwrap(file?.url)
+        XCTAssertEqual(try Data(contentsOf: url), CameraMediaTestProtocol.payload)
+        let directory = url.deletingLastPathComponent()
+        file = nil
+        XCTAssertFalse(manager.fileExists(atPath: url.path))
+
+        let before = try manager.contentsOfDirectory(atPath: directory.path)
+        do {
+            _ = try await downloader.file(uri: "/failure.jpg", host: "192.168.42.1")
+            XCTFail("An interrupted download succeeded")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .networkConnectionLost)
+        }
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: directory.path), before)
+    }
+
+    func testStartupCleanupRemovesOldDownloadsAndPreservesUnrelatedFiles() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: root) }
+        let old = ["CFNetworkDownload_test.tmp", "LunaScope-Live-\(UUID().uuidString).mov",
+                   "LunaScope-Download-\(UUID().uuidString)", "LunaScope-Diagnostics", "LunaScope-MediaWork"]
+        let keep = "unrelated.tmp"
+        for name in old + [keep] { try Data([0]).write(to: root.appendingPathComponent(name)) }
+        CameraMediaWorkspace.removeAbandonedFiles(in: root)
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: root.path), [keep])
+    }
+
+    @MainActor
     func testSaveJpegDngAndMp4ThroughFilePipeline() async throws {
         let library = FakeLibrary()
         let cases: [(uri: String, ext: String, bytes: [UInt8])] = [
@@ -114,6 +150,33 @@ final class ConsolePhotoSaverTests: XCTestCase {
         } catch ConsolePhotoSaverError.accessDenied {}
         XCTAssertTrue(library.saved.isEmpty)
     }
+}
+
+private final class CameraMediaTestProtocol: URLProtocol, @unchecked Sendable {
+    static let payload = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x11, 0x22])
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let response = HTTPURLResponse(
+            url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Length": "\(Self.payload.count)"]
+        ) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(Self.payload.prefix(3)))
+        if url.lastPathComponent == "failure.jpg" {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
+        client?.urlProtocol(self, didLoad: Data(Self.payload.dropFirst(3)))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 @MainActor

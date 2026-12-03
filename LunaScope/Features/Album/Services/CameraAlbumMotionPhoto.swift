@@ -6,8 +6,7 @@ enum CameraAlbumMotionPhoto {
     nonisolated static func extractMotionVideo(from jpegURL: URL) throws -> URL? {
         let data = try Data(contentsOf: jpegURL, options: [.mappedIfSafe])
         guard let videoRange = motionVideoRange(in: data) else { return nil }
-        let staged = FileManager.default.temporaryDirectory
-            .appendingPathComponent("LunaScope-Live-\(UUID().uuidString).mp4")
+        let staged = try CameraMediaWorkspace.newURL(extension: "mp4")
         try data[videoRange].write(to: staged, options: .atomic)
         return staged
     }

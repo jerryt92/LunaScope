@@ -25,7 +25,6 @@ struct CameraAlbumGrid: UIViewRepresentable {
     let onToggleDateGroup: (Set<String>) -> Void
     let onPreview: (CameraAlbumItem) -> Void
     let thumbnailRevision: Int
-    let cachedThumbnail: (CameraAlbumItem) -> UIImage?
     let loadThumbnail: (CameraAlbumItem) async -> UIImage?
     /// 把单文件进度接到可见缩略图上。网格销毁时调用取消注册。
     let registerItemProgress: (@escaping @MainActor (String, Double?) -> Void) -> Void
@@ -104,7 +103,6 @@ struct CameraAlbumGrid: UIViewRepresentable {
 
         let thumbnailsChanged = coordinator.thumbnailRevision != thumbnailRevision
         coordinator.thumbnailRevision = thumbnailRevision
-        coordinator.cachedThumbnail = cachedThumbnail
         coordinator.loadThumbnail = loadThumbnail
         coordinator.onCommitSelection = onCommitSelection
         coordinator.onPreviewSelectionCount = onPreviewSelectionCount
@@ -238,7 +236,6 @@ struct CameraAlbumGrid: UIViewRepresentable {
         var isInteractionLocked = false
         static let columnRange = 3...8
         var thumbnailRevision = 0
-        var cachedThumbnail: ((CameraAlbumItem) -> UIImage?)?
         var loadThumbnail: ((CameraAlbumItem) async -> UIImage?)?
         private(set) var selectableIdentifiers: Set<String> = []
         var onCommitSelection: ((Set<String>) -> Void)?
@@ -302,8 +299,7 @@ struct CameraAlbumGrid: UIViewRepresentable {
         func configure(_ cell: Cell, at indexPath: IndexPath) {
             guard let item = item(at: indexPath) else { return }
             cell.configure(item, selected: selected.contains(item.id), selectionMode: selectionMode,
-                           thumbnailRevision: thumbnailRevision, cachedThumbnail: cachedThumbnail,
-                           loadThumbnail: loadThumbnail)
+                           thumbnailRevision: thumbnailRevision, loadThumbnail: loadThumbnail)
             cell.setTransferProgress(itemProgress[item.id])
         }
 
@@ -1364,7 +1360,6 @@ struct CameraAlbumGrid: UIViewRepresentable {
 
         func configure(
             _ item: CameraAlbumItem, selected: Bool, selectionMode: Bool, thumbnailRevision: Int,
-            cachedThumbnail: ((CameraAlbumItem) -> UIImage?)?,
             loadThumbnail: ((CameraAlbumItem) async -> UIImage?)?
         ) {
             isAccessibilityElement = true
@@ -1383,7 +1378,7 @@ struct CameraAlbumGrid: UIViewRepresentable {
             if representedAssetIdentifier != item.id {
                 cancelThumbnailLoad()
                 representedAssetIdentifier = item.id
-                image.image = cachedThumbnail?(item)
+                image.image = nil
             }
             guard image.image == nil, self.thumbnailRevision != thumbnailRevision, let loadThumbnail else { return }
             self.thumbnailRevision = thumbnailRevision

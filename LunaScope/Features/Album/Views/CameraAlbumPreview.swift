@@ -45,7 +45,6 @@ struct CameraAlbumPreview: View {
                 // 实况只在播放期间显示视频层，静帧留在视频层下方。
                 player: (current.kind != .livePhoto || liveMotionVisible) ? video.player : nil,
                 allowsLivePhotoPress: current.kind == .livePhoto && video.player != nil,
-                poster: { model.cachedThumbnail($0, in: session) },
                 onPageChange: changePage, onTap: handleTap,
                 onLivePhotoPress: handleLivePhotoPress,
                 onDismissProgress: { dismissProgress = $0 }, onDismiss: close

@@ -1,7 +1,19 @@
 import Darwin
+import CoreTransferable
 import Foundation
 import MetricKit
 import OSLog
+import UniformTypeIdentifiers
+
+nonisolated struct LunaScopeDiagnosticExport: Transferable {
+    let filename: String
+    let data: Data
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .zip) { $0.data }
+            .suggestedFileName { $0.filename }
+    }
+}
 
 /// 按天保存精简诊断事件。日志字段仅接受类型、事件名和应用运行标识。
 actor AppLogStore {
@@ -39,24 +51,15 @@ actor AppLogStore {
     }
 
     /// 诊断只包含日志及运行环境，不包含参考照、位置、配对资料。
-    func archive(environment: String) throws -> URL {
-        let fm = FileManager.default
+    func archive(environment: String) throws -> LunaScopeDiagnosticExport {
         let date = Date.now.ISO8601Format().replacingOccurrences(of: ":", with: "-")
-        let temporary = fm.temporaryDirectory.appending(path: "LunaScope-Diagnostics", directoryHint: .isDirectory)
-        try fm.createDirectory(at: temporary, withIntermediateDirectories: true)
-        let expire = Date.now.addingTimeInterval(-24 * 3600)
-        for file in try fm.contentsOfDirectory(at: temporary, includingPropertiesForKeys: [.creationDateKey])
-        where (try file.resourceValues(forKeys: [.creationDateKey]).creationDate ?? .distantPast) < expire {
-            try fm.removeItem(at: file)
-        }
         let files = try logFiles().filter { $0.deletingPathExtension().lastPathComponent >= oldestDay }
         var logs = Data()
         for file in files { logs.append(try Data(contentsOf: file)) }
         let days = files.map { $0.deletingPathExtension().lastPathComponent }.joined(separator: ", ")
         let info = environment + "\nLog dates: " + days + "\n"
-        let output = temporary.appending(path: "LunaScope-Diagnostics-\(date).zip")
-        try DiagnosticArchive.zip([("logs.txt", logs), ("info.txt", Data(info.utf8))]).write(to: output, options: .atomic)
-        return output
+        let data = DiagnosticArchive.zip([("logs.txt", logs), ("info.txt", Data(info.utf8))])
+        return LunaScopeDiagnosticExport(filename: "LunaScope-Diagnostics-\(date).zip", data: data)
     }
 
     private var oldestDay: String {

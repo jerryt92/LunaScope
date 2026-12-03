@@ -35,7 +35,6 @@ protocol CameraAlbumAccess: AnyObject {
         onPage: @escaping @MainActor ([CameraAlbumItem]) async throws -> Void,
         onCatalog: @escaping @MainActor ([CameraAlbumItem]) async throws -> Void
     ) async throws
-    func cachedThumbnail(_ item: CameraAlbumItem, cameraID: UUID, storage: CameraAlbumStorage) -> UIImage?
     func thumbnail(_ item: CameraAlbumItem, cameraID: UUID, storage: CameraAlbumStorage) async -> UIImage?
     func preview(_ item: CameraAlbumItem, onBusy: (Bool) -> Void) async throws -> CameraAlbumPreviewMedia
     func delete(_ items: [CameraAlbumItem]) async throws
@@ -55,7 +54,6 @@ final class CameraAlbumService: CameraAlbumAccess {
     private let photoSaver = ConsolePhotoSaver()
     /// 单次文件名请求的条数。第一页返回后就可以显示网格。
     static let fileListPageSize: UInt32 = 100
-    private let thumbnailCache = NSCache<NSString, UIImage>()
     private lazy var encoder = MonitorMediaThumbnailEncoder()
     private var link: CameraController.AlbumLink?
     private var lease = UUID()
@@ -68,7 +66,6 @@ final class CameraAlbumService: CameraAlbumAccess {
 
     init(camera: CameraController) {
         self.camera = camera
-        thumbnailCache.totalCostLimit = 48 * 1024 * 1024
     }
 
     func open() throws {
@@ -164,13 +161,7 @@ final class CameraAlbumService: CameraAlbumAccess {
         }
     }
 
-    func cachedThumbnail(_ item: CameraAlbumItem, cameraID: UUID, storage: CameraAlbumStorage) -> UIImage? {
-        thumbnailCache.object(forKey: thumbnailKey(item, cameraID, storage))
-    }
-
     func thumbnail(_ item: CameraAlbumItem, cameraID: UUID, storage: CameraAlbumStorage) async -> UIImage? {
-        let key = thumbnailKey(item, cameraID, storage)
-        if let cached = thumbnailCache.object(forKey: key) { return cached }
         guard camera.selectedCamera?.id == cameraID, let link = try? currentLink() else { return nil }
         let operation = lease
         do {
@@ -179,7 +170,6 @@ final class CameraAlbumService: CameraAlbumAccess {
                 try await Task.sleep(for: .milliseconds(50))
                 try check(link, operation)
             }
-            if let cached = thumbnailCache.object(forKey: key) { return cached }
             thumbnailReads += 1
             defer { if lease == operation { thumbnailReads -= 1 } }
             let thumb = try await mediaControl(
@@ -189,10 +179,7 @@ final class CameraAlbumService: CameraAlbumAccess {
                 encoder.jpeg(width: thumb.width, height: thumb.height, nv12: thumb.nv12)
             }.value
             try check(link, operation)
-            guard let jpeg, let image = UIImage(data: jpeg) else { return nil }
-            let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? jpeg.count
-            thumbnailCache.setObject(image, forKey: key, cost: cost)
-            return image
+            return jpeg.flatMap { UIImage(data: $0) }
         } catch {
             return nil
         }
@@ -236,16 +223,17 @@ final class CameraAlbumService: CameraAlbumAccess {
             return .video(original)
         case .livePhoto:
             let file = try await downloader.file(uri: item.uri, host: host)
-            let (decoded, motionURL) = await Task.detached(priority: .userInitiated) {
+            let (decoded, candidate) = await Task.detached(priority: .userInitiated) {
                 let image = Self.decodeImage(file)
-                let motion = try? CameraAlbumMotionPhoto.extractMotionVideo(from: file.url)
-                return (image, motion)
+                guard image != nil, let motion = try? CameraAlbumMotionPhoto.extractMotionVideo(from: file.url) else {
+                    return (image, nil as CameraMediaFile?)
+                }
+                return (image, CameraMediaFile(url: motion))
             }.value
             guard let decoded else { throw CameraAlbumError.unreadable }
             // 抽出的片段必须可播，否则预览只剩静帧却无法播放。
             var motion: CameraMediaFile?
-            if let motionURL {
-                let candidate = CameraMediaFile(url: motionURL)
+            if let candidate {
                 if (try? await AVURLAsset(url: candidate.url).load(.isPlayable)) == true {
                     motion = candidate
                 }
@@ -292,17 +280,13 @@ final class CameraAlbumService: CameraAlbumAccess {
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: 4096,
-            kCGImageSourceShouldCacheImmediately: true
+            kCGImageSourceShouldCache: false
         ]
         if let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) { return image }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: 4096
         ] as CFDictionary)
-    }
-
-    private func thumbnailKey(_ item: CameraAlbumItem, _ cameraID: UUID, _ storage: CameraAlbumStorage) -> NSString {
-        "\(cameraID.uuidString)|\(storage.rawValue)|\(item.uri)|\(item.date?.timeIntervalSince1970 ?? 0)|\(item.byteCount ?? 0)" as NSString
     }
 
     private func currentLink() throws -> CameraController.AlbumLink {
