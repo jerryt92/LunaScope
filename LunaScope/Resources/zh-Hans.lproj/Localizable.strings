@@ -80,7 +80,7 @@
 
 "album.preview.info" = "媒体信息";
 
-"album.preview.livePressHint" = "长按开始播放实况";
+"album.preview.livePressHint" = "长按播放实况，松手停止";
 
 "album.preview.mute" = "静音";
 

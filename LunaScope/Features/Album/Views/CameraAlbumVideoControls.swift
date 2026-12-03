@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import UIKit
 
 @Observable
 final class CameraAlbumVideoControlsState {
@@ -155,6 +156,7 @@ final class CameraAlbumVideoPlayback {
     private(set) var player: AVPlayer?
     private var file: CameraMediaFile?
     private var timeObserver: Any?
+    private var volumeObservation: NSKeyValueObservation?
     private var durationTask: Task<Void, Never>?
     private var livePlaybackTask: Task<Void, Never>?
     private var livePlaybackObservers: [NSObjectProtocol] = []
@@ -179,11 +181,15 @@ final class CameraAlbumVideoPlayback {
                 controls.isPlaying = true
             }
         }
-        controls.onToggleMute = { [weak self, weak player] in
+        let setMuted: (Bool) -> Void = { [weak self, weak player] muted in
             guard let self, let player else { return }
-            player.isMuted.toggle()
-            controls.isMuted = player.isMuted
-            onMute(player.isMuted)
+            player.isMuted = muted
+            controls.isMuted = muted
+            onMute(muted)
+        }
+        controls.onToggleMute = { [weak player] in
+            guard let player else { return }
+            setMuted(!player.isMuted)
         }
         controls.onSeek = { [weak self] in self?.seek(to: $0) }
         controls.onSeekingChanged = { [weak self] active in
@@ -210,6 +216,7 @@ final class CameraAlbumVideoPlayback {
             }
         }
         if autoplay {
+            observeSystemVolume(for: player, unmute: { setMuted(false) })
             player.play()
         } else if let item = player.currentItem {
             livePlaybackObservers = [
@@ -226,7 +233,27 @@ final class CameraAlbumVideoPlayback {
         }
     }
 
-    /// 长按触发一次完整播放，从片头开始，松手后继续。
+    private func observeSystemVolume(for player: AVPlayer, unmute: @escaping () -> Void) {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            if session.category != .playback {
+                try session.setCategory(.playback, options: [.mixWithOthers])
+            }
+            try session.setActive(true)
+        } catch {
+            AppLog.error(error, context: "album.video.audio")
+        }
+        volumeObservation = session.observe(\.outputVolume, options: [.old, .new]) { [weak self, weak player] _, change in
+            guard let oldVolume = change.oldValue, let newVolume = change.newValue, oldVolume != newVolume else { return }
+            DispatchQueue.main.async { [weak self, weak player] in
+                guard let player, self?.player === player, player.isMuted,
+                      UIApplication.shared.applicationState == .active else { return }
+                unmute()
+            }
+        }
+    }
+
+    /// 长按时从片头播放，松手时由查看器暂停。
     func playLivePhoto() {
         guard let player, !controls.isPlaying else { return }
         controls.isPlaying = true
@@ -263,6 +290,8 @@ final class CameraAlbumVideoPlayback {
     }
 
     func stop() {
+        volumeObservation?.invalidate()
+        volumeObservation = nil
         pause()
         durationTask?.cancel()
         durationTask = nil

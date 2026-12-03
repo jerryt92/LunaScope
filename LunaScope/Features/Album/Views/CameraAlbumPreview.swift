@@ -46,7 +46,7 @@ struct CameraAlbumPreview: View {
                 player: (current.kind != .livePhoto || liveMotionVisible) ? video.player : nil,
                 allowsLivePhotoPress: current.kind == .livePhoto && video.player != nil,
                 onPageChange: changePage, onTap: handleTap,
-                onLivePhotoPress: handleLivePhotoPress,
+                onLivePhotoPressChanged: handleLivePhotoPress,
                 onDismissProgress: { dismissProgress = $0 }, onDismiss: close
             )
             .ignoresSafeArea()
@@ -320,9 +320,14 @@ struct CameraAlbumPreview: View {
         }
     }
 
-    private func handleLivePhotoPress() {
-        guard current.kind == .livePhoto, scenePhase == .active else { return }
-        video.playLivePhoto()
+    private func handleLivePhotoPress(_ isPressed: Bool) {
+        guard current.kind == .livePhoto else { return }
+        if isPressed {
+            guard scenePhase == .active else { return }
+            video.playLivePhoto()
+        } else {
+            video.pause()
+        }
     }
 
     private func reload() {

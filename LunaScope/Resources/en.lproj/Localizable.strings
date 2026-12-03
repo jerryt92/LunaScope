@@ -80,7 +80,7 @@
 
 "album.preview.info" = "Media information";
 
-"album.preview.livePressHint" = "Touch and hold to start Live Photo playback";
+"album.preview.livePressHint" = "Touch and hold to play the Live Photo, then release to stop";
 
 "album.preview.mute" = "Mute";
 

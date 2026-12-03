@@ -12,7 +12,7 @@ struct CameraAlbumPager: UIViewControllerRepresentable {
     let allowsLivePhotoPress: Bool
     let onPageChange: (CameraAlbumItem) -> Void
     let onTap: () -> Void
-    let onLivePhotoPress: () -> Void
+    let onLivePhotoPressChanged: (Bool) -> Void
     let onDismissProgress: (Double) -> Void
     let onDismiss: () -> Void
 
@@ -232,13 +232,15 @@ final class CameraAlbumPagerController: UIViewController, UICollectionViewDataSo
     }
 
     @objc private func handleLivePress(_ gesture: UILongPressGestureRecognizer) {
-        guard presentation.allowsLivePhotoPress, !isClosing else { return }
         switch gesture.state {
         case .began:
+            guard presentation.allowsLivePhotoPress, !isClosing else { return }
             suppressesTapUntil = .greatestFiniteMagnitude
-            presentation.onLivePhotoPress()
+            presentation.onLivePhotoPressChanged(true)
         case .ended, .cancelled, .failed:
+            guard suppressesTapUntil == .greatestFiniteMagnitude else { return }
             suppressesTapUntil = CFAbsoluteTimeGetCurrent() + 0.45
+            presentation.onLivePhotoPressChanged(false)
         default:
             break
         }
