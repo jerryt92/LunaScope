@@ -282,9 +282,22 @@ struct ConsoleView: View {
     @ViewBuilder
     private var previewChromeButtons: some View {
         HStack(spacing: 4) {
+            if camera.connected && !fullScreen { previewConnectionButton }
             if camera.pictureInPicture.isSupported { pictureInPictureButton }
             previewSizeButton
         }
+    }
+
+    private var previewConnectionButton: some View {
+        Button(action: openConnection) {
+            Label("feature.connection.title", systemImage: "antenna.radiowaves.left.and.right")
+                .labelStyle(.iconOnly)
+                .font(.system(size: 14, weight: .semibold))
+                .frame(width: Layout.previewControlSize, height: Layout.previewControlSize)
+                .background(.black.opacity(0.7), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("console.connection.open")
     }
 
     private var previewSizeButton: some View {
@@ -407,13 +420,33 @@ struct ConsoleView: View {
         }
         .overlay(alignment: .topLeading) {
             if !camera.pictureInPicture.isActive && (camera.connected || camera.pictureReady) {
-                let trailingReserve = Layout.previewControlSize
-                    + (camera.pictureInPicture.isSupported ? Layout.previewControlSize + 4 : 0)
+                let extraButtons = (camera.connected ? 1 : 0) + (camera.pictureInPicture.isSupported ? 1 : 0)
+                let trailingReserve = Layout.previewControlSize + CGFloat(extraButtons) * (Layout.previewControlSize + 4)
                     + Layout.padding
                 previewStatus
                     .padding(.trailing, trailingReserve)
                     .padding(Layout.padding)
                     .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if !camera.connected {
+                VStack(spacing: 10) {
+                    Button(action: openConnection) {
+                        Label("feature.connection.title", systemImage: "antenna.radiowaves.left.and.right")
+                            .font(.headline)
+                            .foregroundStyle(Color(uiColor: .systemBackground))
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("console.connection.open")
+
+                    Text(camera.statusTitle)
+                        .font(.footnote)
+                        .foregroundStyle(Palette.secondary)
+                }
+                .multilineTextAlignment(.center)
+                .padding(Layout.padding)
             }
         }
         .overlay(alignment: .leading) {
@@ -468,13 +501,13 @@ struct ConsoleView: View {
                     .accessibilityIdentifier("console.preview.pipActive")
             } else if !camera.pictureReady || previewInterrupted {
                 Color.black.opacity(camera.pictureReady ? 0.6 : 0)
-                if !previewWorking {
+                if camera.connected && !previewWorking {
                     VStack(spacing: 8) {
                         Image(systemName: previewInterrupted ? "video.slash" : "viewfinder")
                             .font(.system(size: 25, weight: .light))
                             .foregroundStyle(Palette.secondary)
                             .accessibilityHidden(true)
-                        Text(previewInterrupted ? LocalizedStringKey("console.preview.interrupted") : camera.connected ? LocalizedStringKey("console.preview.waiting") : LocalizedStringKey("console.preview.title"))
+                        Text(previewInterrupted ? LocalizedStringKey("console.preview.interrupted") : LocalizedStringKey("console.preview.waiting"))
                             .font(.subheadline.weight(.medium))
                         if previewInterrupted || camera.restartingPreview {
                             Button("console.preview.restart", action: camera.restartPreview)
@@ -614,10 +647,6 @@ struct ConsoleView: View {
             }
             if showsGimbal {
                 gimbalActions(compact: compact)
-            }
-            if !camera.connected {
-                Button("feature.connection.title", systemImage: "antenna.radiowaves.left.and.right", action: openConnection)
-                    .accessibilityIdentifier("console.connection.open")
             }
             if camera.photoAddDenied {
                 Button("permissions.action.settings") {

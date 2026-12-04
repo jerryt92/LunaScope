@@ -55,6 +55,15 @@ struct CameraAlbumView: View {
                 }
             }
         }
+        .toolbar {
+            if isActive && (context.connected || model.hasSnapshot) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("feature.connection.title", systemImage: "antenna.radiowaves.left.and.right", action: openConnection)
+                        .labelStyle(.iconOnly)
+                        .accessibilityIdentifier("album.connection.open")
+                }
+            }
+        }
         .onChange(of: context, initial: true) { old, new in
             model.updateContext(cameraID: new.cameraID, connected: new.connected, active: new.active)
             if old.cameraID != new.cameraID || !new.active { preview = nil }

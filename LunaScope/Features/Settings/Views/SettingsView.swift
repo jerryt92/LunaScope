@@ -1,13 +1,29 @@
 import SwiftUI
 
-/// 设置页：业务偏好、权限、高级设置、声明与关于。
 struct SettingsView: View {
+    let openConnection: () -> Void
     let onShowAnnouncement: () -> Void
     @EnvironmentObject private var appSettings: AppSettings
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Button(action: openConnection) {
+                        Label {
+                            Text("feature.connection.title")
+                                .foregroundStyle(.primary)
+                        } icon: {
+                            Image(systemName: "antenna.radiowaves.left.and.right")
+                                .foregroundStyle(.tint)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings.connection.open")
+                }
+
                 Section {
                     Toggle(isOn: $appSettings.parameterSavesUseICloud) {
                         Label("settings.parameterSaves.iCloudSync", systemImage: "icloud")
@@ -63,6 +79,6 @@ struct SettingsView: View {
 }
 
 #Preview {
-    SettingsView {}
+    SettingsView(openConnection: {}, onShowAnnouncement: {})
         .environmentObject(AppSettings())
 }

@@ -1,34 +1,32 @@
 import SwiftUI
 
-/// 每次打开 App 都进入连接页；连接成功后自动进入拍摄。
 struct RootView: View {
-    private enum RootTab: String, Hashable { case connection, shooting, album, settings }
+    private enum RootTab: Hashable { case shooting, album, settings }
+    private enum RootSheet: Identifiable {
+        case connection, announcement
+
+        var id: Self { self }
+    }
 
     let camera: CameraController
     @StateObject private var appSettings = AppSettings()
-    @State private var tab: RootTab = .connection
-    @State private var isShowingAnnouncement = false
+    @State private var tab: RootTab = .shooting
+    @State private var sheet: RootSheet?
+    @State private var shouldShowConnectionOnShootingEntry = true
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         TabView(selection: $tab) {
             NavigationStack {
-                CameraConnectionView(camera: camera)
-            }
-            .environment(\.horizontalSizeClass, sizeClass)
-            .tabItem { Label("tab.connection", systemImage: "antenna.radiowaves.left.and.right") }
-            .tag(RootTab.connection)
-
-            NavigationStack {
-                ConsoleView(camera: camera, openConnection: { tab = .connection })
+                ConsoleView(camera: camera, openConnection: openConnection)
             }
             .environment(\.horizontalSizeClass, sizeClass)
             .tabItem { Label("feature.console.title", systemImage: "camera.fill") }
             .tag(RootTab.shooting)
 
             NavigationStack {
-                CameraAlbumView(camera: camera, isActive: tab == .album, openConnection: { tab = .connection })
+                CameraAlbumView(camera: camera, isActive: tab == .album, openConnection: openConnection)
                 .navigationTitle("album.title")
                 .navigationBarTitleDisplayMode(.inline)
             }
@@ -36,7 +34,7 @@ struct RootView: View {
             .tabItem { Label("tab.album", systemImage: "photo.on.rectangle") }
             .tag(RootTab.album)
 
-            SettingsView { isShowingAnnouncement = true }
+            SettingsView(openConnection: openConnection) { sheet = .announcement }
                 .environmentObject(appSettings)
                 .environment(\.horizontalSizeClass, sizeClass)
                 .tabItem { Label("tab.settings", systemImage: "gearshape") }
@@ -45,18 +43,29 @@ struct RootView: View {
         .tabViewStyle(.tabBarOnly)
         // iPad 也使用底部页签，每页仍按窗口的实际宽度布局。
         .environment(\.horizontalSizeClass, .compact)
-        .sheet(isPresented: $isShowingAnnouncement) {
-            AppAnnouncementView()
-                .presentationDragIndicator(.hidden)
-                .interactiveDismissDisabled()
+        .sheet(item: $sheet, onDismiss: showConnectionForShootingEntryIfNeeded) { presentation in
+            switch presentation {
+            case .connection:
+                CameraConnectionDrawer(camera: camera)
+            case .announcement:
+                AppAnnouncementView()
+                    .presentationDragIndicator(.hidden)
+                    .interactiveDismissDisabled()
+            }
         }
         .onChange(of: scenePhase, initial: true) { previous, phase in
             if previous == .active && phase != .active { camera.releaseGimbal() }
-            if phase == .active { showAnnouncementIfNeeded() }
+            if phase == .active {
+                showAnnouncementIfNeeded()
+                showConnectionForShootingEntryIfNeeded()
+            }
+        }
+        .onChange(of: tab) { _, selected in
+            shouldShowConnectionOnShootingEntry = selected == .shooting
+            showConnectionForShootingEntryIfNeeded()
         }
         .onChange(of: camera.connected) { _, connected in
-            // 仅在连接页等待时跳转，避免相册/设置页被重连打断。
-            if connected, tab == .connection { tab = .shooting }
+            if connected, sheet == .connection { sheet = nil }
         }
         .onChange(of: camera.previewRestoreRequest) { _, request in
             if request != nil { tab = .shooting }
@@ -66,13 +75,25 @@ struct RootView: View {
         }
     }
 
+    private func openConnection() {
+        sheet = .connection
+    }
+
+    private func showConnectionForShootingEntryIfNeeded() {
+        // 启动声明关闭后，再处理首次进入拍摄页的连接提示。
+        guard shouldShowConnectionOnShootingEntry, tab == .shooting,
+              scenePhase == .active, sheet != .announcement else { return }
+        shouldShowConnectionOnShootingEntry = false
+        if !camera.connected, sheet == nil { openConnection() }
+    }
+
     /// 标识与上次展示的不同时自动弹出，并记下本次标识。
     private func showAnnouncementIfNeeded() {
         let defaults = UserDefaults.standard
         let announcementID = AppAnnouncementView.announcementID
         guard defaults.string(forKey: AppAnnouncementView.lastShownDefaultsKey) != announcementID else { return }
         defaults.set(announcementID, forKey: AppAnnouncementView.lastShownDefaultsKey)
-        isShowingAnnouncement = true
+        sheet = .announcement
     }
 }
 

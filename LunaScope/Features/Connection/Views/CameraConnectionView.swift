@@ -4,11 +4,30 @@ import SwiftUI
 import UIKit
 
 /// 独立显示发现、配对与重连，复用工作区的同一相机会话。
-struct CameraConnectionView: View {
+struct CameraConnectionDrawer: View {
     let camera: CameraController
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
     var body: some View {
+        NavigationStack {
+            connectionList
+                .navigationTitle("feature.connection.title")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("common.close", systemImage: "xmark", action: { dismiss() })
+                            .labelStyle(.iconOnly)
+                            .accessibilityIdentifier("connection.close")
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationCompactAdaptation(.sheet)
+    }
+
+    private var connectionList: some View {
         List {
             Section {
                 Label {
@@ -45,7 +64,6 @@ struct CameraConnectionView: View {
                 }
             }
         }
-        .navigationTitle("feature.connection.title")
     }
 
     @ViewBuilder
@@ -76,4 +94,4 @@ struct CameraConnectionView: View {
     }
 }
 
-#Preview { NavigationStack { CameraConnectionView(camera: CameraController()) } }
+#Preview { CameraConnectionDrawer(camera: CameraController()) }

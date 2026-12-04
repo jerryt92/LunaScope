@@ -5,26 +5,35 @@ final class ConsoleNavigationTests: XCTestCase {
     private let seenAnnouncement = ["-news.lastShownID", "unofficial-sdk-1"]
 
     @MainActor
-    func testCameraDiscoveryHasItsOwnMenu() {
+    func testShootingOpensCameraConnectionDrawer() {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + seenAnnouncement
         app.launch()
 
-        let connection = app.tabBars.buttons["连接"]
-        XCTAssertTrue(connection.waitForExistence(timeout: 8))
-        let shooting = app.tabBars.buttons["拍摄"]
-        let album = app.tabBars.buttons["相册"]
-        let settings = app.tabBars.buttons["设置"]
-        XCTAssertLessThan(connection.frame.midX, shooting.frame.midX)
-        XCTAssertLessThan(shooting.frame.midX, album.frame.midX)
-        XCTAssertLessThan(album.frame.midX, settings.frame.midX)
-        XCTAssertGreaterThan(connection.frame.midY, app.frame.midY)
-        connection.tap()
-        XCTAssertTrue(app.navigationBars["相机连接"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["未连接"].exists)
-
+        XCTAssertTrue(app.navigationBars["相机连接"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["connection.status"].firstMatch.exists)
         app.buttons["connection.scan"].tap()
         XCTAssertTrue(app.staticTexts["请在 iPhone 或 iPad 真机上搜索并配对 Luna 相机。"].waitForExistence(timeout: 5))
+        closeConnectionDrawer(in: app)
+
+        let shooting = app.tabBars.buttons["拍摄"]
+        XCTAssertTrue(shooting.waitForExistence(timeout: 8))
+        XCTAssertTrue(shooting.isSelected)
+        XCTAssertFalse(app.tabBars.buttons["连接"].exists)
+        let album = app.tabBars.buttons["相册"]
+        let settings = app.tabBars.buttons["设置"]
+        XCTAssertLessThan(shooting.frame.midX, album.frame.midX)
+        XCTAssertLessThan(album.frame.midX, settings.frame.midX)
+        XCTAssertGreaterThan(shooting.frame.midY, app.frame.midY)
+
+        let connection = app.buttons["console.connection.open"]
+        XCTAssertTrue(connection.isHittable)
+        XCTAssertLessThan(connection.frame.midY, app.buttons["console.capture.shutter"].frame.midY)
+        connection.tap()
+        XCTAssertTrue(app.navigationBars["相机连接"].waitForExistence(timeout: 5))
+        closeConnectionDrawer(in: app)
+        XCTAssertTrue(shooting.isSelected)
+        XCTAssertTrue(connection.isHittable)
     }
 
     @MainActor
@@ -32,6 +41,7 @@ final class ConsoleNavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + seenAnnouncement
         app.launch()
+        closeConnectionDrawer(in: app)
 
         let album = app.tabBars.buttons["相册"]
         XCTAssertTrue(album.waitForExistence(timeout: 8))
@@ -40,6 +50,8 @@ final class ConsoleNavigationTests: XCTestCase {
         XCTAssertTrue(app.buttons["album.connection.open"].exists)
 
         app.tabBars.buttons["拍摄"].tap()
+        XCTAssertTrue(app.navigationBars["相机连接"].waitForExistence(timeout: 5))
+        closeConnectionDrawer(in: app)
         XCTAssertTrue(app.buttons["console.preview.fullscreen"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["console.album.open"].exists)
         XCTAssertFalse(app.navigationBars["拍摄"].exists)
@@ -48,6 +60,10 @@ final class ConsoleNavigationTests: XCTestCase {
         XCTAssertTrue(album.isSelected)
         app.buttons["album.connection.open"].tap()
         XCTAssertTrue(app.navigationBars["相机连接"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["connection.scan"].exists)
+        app.buttons["connection.close"].tap()
+        XCTAssertTrue(app.navigationBars["相机相册"].waitForExistence(timeout: 5))
+        XCTAssertTrue(album.isSelected)
     }
 
     @MainActor
@@ -55,6 +71,7 @@ final class ConsoleNavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"] + seenAnnouncement
         app.launch()
+        closeConnectionDrawer(in: app)
 
         let settings = app.tabBars.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 8))
@@ -71,6 +88,7 @@ final class ConsoleNavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + seenAnnouncement
         app.launch()
+        closeConnectionDrawer(in: app)
 
         let settings = app.tabBars.buttons["设置"]
         XCTAssertTrue(settings.waitForExistence(timeout: 8))
@@ -131,9 +149,7 @@ final class ConsoleNavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + seenAnnouncement
         app.launch()
-        let entry = app.tabBars.buttons["拍摄"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 8))
-        entry.tap()
+        closeConnectionDrawer(in: app)
 
         let modes = app.buttons["console.mode.menu"]
         XCTAssertTrue(modes.waitForExistence(timeout: 5))
@@ -170,9 +186,7 @@ final class ConsoleNavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + seenAnnouncement
         app.launch()
-        let entry = app.tabBars.buttons["拍摄"]
-        XCTAssertTrue(entry.waitForExistence(timeout: 8))
-        entry.tap()
+        closeConnectionDrawer(in: app)
         let expand = app.buttons["console.preview.fullscreen"]
         let mode = app.buttons["console.mode.menu"]
         let shutter = app.buttons["console.capture.shutter"]
@@ -222,16 +236,26 @@ final class ConsoleNavigationTests: XCTestCase {
 
         assertAnnouncement(in: app)
         app.buttons["news.done"].tap()
+        closeConnectionDrawer(in: app)
         app.terminate()
 
         app.launchArguments = chinese
         app.launch()
+        closeConnectionDrawer(in: app)
         let settings = app.tabBars.buttons["设置"]
         XCTAssertTrue(settings.waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["news.title"].exists)
         settings.tap()
         app.buttons["settings.news.button"].tap()
         assertAnnouncement(in: app)
+    }
+
+    @MainActor
+    private func closeConnectionDrawer(in app: XCUIApplication) {
+        let close = app.buttons["connection.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
     }
 
     @MainActor
