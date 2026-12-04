@@ -21,6 +21,9 @@ struct ConsolePreviewGestures: View {
         }
         .onChange(of: camera.shootingMode) { focus = nil }
         .onChange(of: camera.previewSize) { focus = nil }
+        .onChange(of: camera.tracking.active) { _, active in
+            if active { focus = nil }
+        }
         .task(id: focus?.id) {
             guard let id = focus?.id else { return }
             do { try await Task.sleep(for: .milliseconds(950)) } catch { return }
@@ -58,8 +61,12 @@ struct ConsolePreviewGestures: View {
                         camera.trackPreview(normalized(box, in: size))
                     })
                 .accessibilityLabel("console.preview.title")
-                .accessibilityAction(named: Text("console.preview.focusCenter")) {
-                    focus(at: CGPoint(x: size.width / 2, y: size.height / 2), in: size)
+                .accessibilityActions {
+                    if camera.canFocusPreview {
+                        Button("console.preview.focusCenter") {
+                            focus(at: CGPoint(x: size.width / 2, y: size.height / 2), in: size)
+                        }
+                    }
                 }
 
             if let box = camera.tracking.subjectBox ?? camera.tracking.searchBox {

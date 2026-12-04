@@ -2,7 +2,7 @@ import AVFoundation
 import AVKit
 import Observation
 
-/// The inline and floating previews share one retained sample-buffer layer.
+/// 系统浮窗播放已按相机姿态校正的帧，应用内取景仍由自己的视图旋转。
 @MainActor
 @Observable
 final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictureControllerDelegate,
@@ -14,9 +14,16 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
     @ObservationIgnored var onResume: (() -> Void)?
     @ObservationIgnored var onRestore: (() -> Void)?
     @ObservationIgnored var onStartRequested: (() -> Void)?
+    @ObservationIgnored var onFeedStopped: (() -> Void)?
     /// 画中画释放 AVAudioSession 后回调，供连拍/录像保活立刻抢回。
     @ObservationIgnored var onAudioSessionReleased: (() -> Void)?
-    @ObservationIgnored private let layer: AVSampleBufferDisplayLayer
+    @ObservationIgnored private let layer = AVSampleBufferDisplayLayer()
+    @ObservationIgnored private lazy var frameRotation = PictureInPictureFrameRotation()
+    @ObservationIgnored private var format: CMVideoFormatDescription?
+    @ObservationIgnored private var rotationDegrees = 0
+    @ObservationIgnored private var frameGeneration = 0
+    @ObservationIgnored private var rotatingFrame = false
+    @ObservationIgnored private var hasFrame = false
     @ObservationIgnored private var controller: AVPictureInPictureController?
     @ObservationIgnored private var possibleObservation: NSKeyValueObservation?
     @ObservationIgnored private var startupTimeout: Task<Void, Never>?
@@ -26,14 +33,18 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
 
     var isSupported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
 
-    init(layer: AVSampleBufferDisplayLayer) {
-        self.layer = layer
-        super.init()
-    }
+    func attachSource(below previewLayer: AVSampleBufferDisplayLayer) {
+        guard isSupported, let host = previewLayer.superlayer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if layer.superlayer !== host {
+            host.insertSublayer(layer, below: previewLayer)
+        }
+        layer.frame = previewLayer.frame
+        CATransaction.commit()
 
-    /// Install the content source after the full-screen layer is attached to its window.
-    func sourceDidAttach() {
-        guard isSupported, controller == nil else { return }
+        guard controller == nil else { return }
+        layer.videoGravity = .resizeAspect
         if layer.controlTimebase == nil {
             var timebase: CMTimebase?
             if CMTimebaseCreateWithSourceClock(allocator: kCFAllocatorDefault, sourceClock: CMClockGetHostTimeClock(),
@@ -53,6 +64,77 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
                 self?.startWhenPossible()
             }
         }
+    }
+
+    func updateRotation(_ degrees: Int) {
+        guard rotationDegrees != degrees else { return }
+        rotationDegrees = degrees
+        frameGeneration += 1
+        hasFrame = false
+    }
+
+    func resetFrames() {
+        frameGeneration += 1
+        hasFrame = false
+        guard format != nil else { return }
+        format = nil
+        layer.flushAndRemoveImage()
+    }
+
+    func submit(_ buffer: CVPixelBuffer) {
+        guard (isActive || isTransitioning), !isPaused else { return }
+        let renderer = layer.sampleBufferRenderer
+        if renderer.requiresFlushToResumeDecoding || renderer.status == .failed {
+            renderer.flush()
+            hasFrame = false
+        }
+        guard renderer.isReadyForMoreMediaData else { return }
+        guard rotationDegrees != 0 else {
+            enqueue(buffer)
+            return
+        }
+
+        // 至多旋转一帧，渲染来不及时丢掉新帧，保持浮窗低延迟。
+        guard !rotatingFrame else { return }
+        rotatingFrame = true
+        let frame = PictureInPictureFrame(buffer: buffer)
+        let degrees = rotationDegrees
+        let generation = frameGeneration
+        Task { [weak self, frameRotation] in
+            let rotated = await frameRotation.rotate(frame, degrees: degrees)
+            guard let self else { return }
+            rotatingFrame = false
+            guard frameGeneration == generation, !isPaused, let rotated else { return }
+            enqueue(rotated.buffer)
+        }
+    }
+
+    private func enqueue(_ buffer: CVPixelBuffer) {
+        let renderer = layer.sampleBufferRenderer
+        guard renderer.isReadyForMoreMediaData, let timebase = layer.controlTimebase else { return }
+        if format.map({ CMVideoFormatDescriptionMatchesImageBuffer($0, imageBuffer: buffer) }) != true {
+            var next: CMVideoFormatDescription?
+            guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer,
+                                                               formatDescriptionOut: &next) == noErr,
+                  let next else { return }
+            if let format {
+                let previous = CMVideoFormatDescriptionGetDimensions(format)
+                let current = CMVideoFormatDescriptionGetDimensions(next)
+                if previous.width != current.width || previous.height != current.height { renderer.flush() }
+            }
+            format = next
+        }
+        guard let format else { return }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTimebaseGetTime(timebase),
+                                        decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: buffer, formatDescription: format,
+                                                      sampleTiming: &timing, sampleBufferOut: &sample) == noErr,
+              let sample else { return }
+        renderer.enqueue(sample)
+        guard renderer.status != .failed else { return }
+        hasFrame = true
+        startWhenPossible()
     }
 
     func toggle() {
@@ -85,7 +167,7 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
     }
 
     private func startWhenPossible() {
-        guard waitingForAvailability, let controller, controller.isPictureInPicturePossible else { return }
+        guard waitingForAvailability, hasFrame, let controller, controller.isPictureInPicturePossible else { return }
         waitingForAvailability = false
         startupTimeout?.cancel()
         startupTimeout = nil
@@ -169,6 +251,8 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
         isActive = false
         isTransitioning = false
         stopWhenStarted = false
+        resetFrames()
+        onFeedStopped?()
         if isPaused {
             isPaused = false
             onResume?()

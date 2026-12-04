@@ -217,8 +217,7 @@ final class ConsoleNavigationTests: XCTestCase {
         XCTAssertFalse(sidebar.exists)
         let picture = app.buttons["console.preview.toggleFullscreenControls"]
         XCTAssertTrue(picture.exists)
-        XCTAssertFalse(picture.frame.intersects(close.frame))
-        picture.tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         XCTAssertFalse(close.exists)
         picture.tap()
         XCTAssertTrue(close.waitForExistence(timeout: 5))

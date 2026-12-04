@@ -12,6 +12,7 @@ struct ConsoleView: View {
     let openConnection: () -> Void
     @State private var fullScreen = false
     @State private var fullScreenControlsVisible = true
+    @GestureState private var isAdjustingZoom = false
     @State private var displaysPreview = false
     @State private var showsParameterSaves = false
     @State private var customIntervalDraft = ""
@@ -161,7 +162,7 @@ struct ConsoleView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: stage.height)
                 if let limits = camera.zoomLimits, limits.offersChoice {
-                    ConsoleZoomControls(camera: camera, limits: limits)
+                    ConsoleZoomControls(camera: camera, limits: limits, gestureActive: $isAdjustingZoom)
                 }
             }
             .frame(width: landscape ? previewColumnWidth : nil,
@@ -282,22 +283,9 @@ struct ConsoleView: View {
     @ViewBuilder
     private var previewChromeButtons: some View {
         HStack(spacing: 4) {
-            if camera.connected && !fullScreen { previewConnectionButton }
             if camera.pictureInPicture.isSupported { pictureInPictureButton }
             previewSizeButton
         }
-    }
-
-    private var previewConnectionButton: some View {
-        Button(action: openConnection) {
-            Label("feature.connection.title", systemImage: "antenna.radiowaves.left.and.right")
-                .labelStyle(.iconOnly)
-                .font(.system(size: 14, weight: .semibold))
-                .frame(width: Layout.previewControlSize, height: Layout.previewControlSize)
-                .background(.black.opacity(0.7), in: Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("console.connection.open")
     }
 
     private var previewSizeButton: some View {
@@ -335,17 +323,18 @@ struct ConsoleView: View {
                         .accessibilityHidden(true)
                 }
                 if camera.pictureInPicture.isActive { Color.black }
-                Button {
-                    fullScreenControlsVisible.toggle()
-                } label: {
-                    Color.clear.contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(toggleTitle))
-                .accessibilityIdentifier("console.preview.toggleFullscreenControls")
             }
             .frame(width: picture.width, height: picture.height)
             .position(x: picture.midX, y: picture.midY)
+
+            Button {
+                fullScreenControlsVisible.toggle()
+            } label: {
+                Color.clear.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(toggleTitle))
+            .accessibilityIdentifier("console.preview.toggleFullscreenControls")
         }
         .frame(width: size.width, height: size.height)
         .overlay(alignment: .topTrailing) {
@@ -356,7 +345,7 @@ struct ConsoleView: View {
             }
         }
         .overlay(alignment: .bottomLeading) {
-            // 与右上角按钮同一个开关：单击画面一起隐藏，摇杆消失时会自行松开云台。
+            // 与右上角按钮同一个开关：单击画面或黑边一起隐藏，摇杆消失时会自行松开云台。
             if fullScreenControlsVisible {
                 fullScreenControls(landscape: size.width > size.height)
                     .padding(.leading, safeArea.leading + Layout.padding)
@@ -382,9 +371,10 @@ struct ConsoleView: View {
                         gimbalAimButton("console.gimbal.flip", icon: "arrow.left.arrow.right", recenter: false)
                     }
                 }
+                .disabled(shootingPanelDisabled)
             }
             if let limits = camera.zoomLimits, limits.offersChoice {
-                ConsoleZoomControls(camera: camera, limits: limits)
+                ConsoleZoomControls(camera: camera, limits: limits, gestureActive: $isAdjustingZoom)
                     .frame(maxWidth: Layout.maximumDockWidth)
             }
         }
@@ -420,8 +410,8 @@ struct ConsoleView: View {
         }
         .overlay(alignment: .topLeading) {
             if !camera.pictureInPicture.isActive && (camera.connected || camera.pictureReady) {
-                let extraButtons = (camera.connected ? 1 : 0) + (camera.pictureInPicture.isSupported ? 1 : 0)
-                let trailingReserve = Layout.previewControlSize + CGFloat(extraButtons) * (Layout.previewControlSize + 4)
+                let trailingReserve = Layout.previewControlSize
+                    + (camera.pictureInPicture.isSupported ? Layout.previewControlSize + 4 : 0)
                     + Layout.padding
                 previewStatus
                     .padding(.trailing, trailingReserve)
@@ -630,7 +620,7 @@ struct ConsoleView: View {
     private func shootingDock(width: CGFloat? = nil, compact: Bool = false) -> some View {
         let showsGimbal = camera.cameraProfile?.gimbalChoices.isEmpty != true
         return VStack(alignment: .leading, spacing: Layout.spacing) {
-            Group {
+            VStack(alignment: .leading, spacing: Layout.spacing) {
                 if compact {
                     VStack(alignment: .trailing, spacing: Layout.spacing) {
                         if showsGimbal { joystick.frame(maxWidth: .infinity, alignment: .leading) }
@@ -644,10 +634,11 @@ struct ConsoleView: View {
                         shutterCluster
                     }
                 }
+                if showsGimbal {
+                    gimbalActions(compact: compact)
+                }
             }
-            if showsGimbal {
-                gimbalActions(compact: compact)
-            }
+            .disabled(shootingPanelDisabled)
             if camera.photoAddDenied {
                 Button("permissions.action.settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
@@ -658,12 +649,16 @@ struct ConsoleView: View {
         .frame(maxWidth: width, alignment: .leading)
     }
 
+    // 变焦指令之间即使暂时空闲，整个拍摄区仍等手势结束及最终写入完成。
+    private var shootingPanelDisabled: Bool { isAdjustingZoom || camera.shootingControlsUnavailable }
+
+    private var gimbalMovementUnavailable: Bool { camera.gimbalSleeping || camera.continuousShooting }
+
     private var joystick: some View {
-        let enabled = camera.canControl && !camera.gimbalSleeping && !camera.continuousShooting
-        return GimbalPad(move: camera.moveGimbal, release: camera.releaseGimbal, nudge: camera.nudgeGimbal)
+        GimbalPad(move: camera.moveGimbal, release: camera.releaseGimbal, nudge: camera.nudgeGimbal)
             .frame(width: Layout.joystick, height: Layout.joystick)
-            .disabled(!enabled)
-            .opacity(enabled ? 1 : 0.5)
+            .disabled(gimbalMovementUnavailable)
+            .opacity(shootingPanelDisabled || gimbalMovementUnavailable ? 0.5 : 1)
             .accessibilityIdentifier("console.gimbal.pad")
     }
 
@@ -701,7 +696,7 @@ struct ConsoleView: View {
         let title: LocalizedStringKey = photo ? "console.capture.photo"
             : camera.recording ? "console.capture.stop" : "console.capture.record"
         let icon = photo ? "camera.fill" : camera.recording ? "stop.fill" : "record.circle"
-        // 拍照进行中用转圈替换相机图标；处理中仍可继续按。
+        // 拍照进行中用转圈替换相机图标，交互仍由拍摄区统一锁定。
         let spinning = camera.showsShutterActivity
         return Button {
             if photo { camera.takePhoto() }
@@ -724,7 +719,7 @@ struct ConsoleView: View {
         .buttonStyle(.glassProminent)
         .tint(photo ? Palette.accent : (camera.recording ? .red : Palette.accent))
         .controlSize(.large)
-        .disabled(spinning ? false : photo ? !camera.canTakePhoto : !camera.canSet(.recording) || !recordStateKnown)
+        .disabled(photo ? !camera.canTakePhoto : !camera.canSet(.recording) || !recordStateKnown)
         .accessibilityIdentifier("console.capture.shutter")
         .frame(width: Layout.shutterWidth, height: Layout.shutterHeight)
     }
@@ -800,7 +795,8 @@ struct ConsoleView: View {
         case .mode: shootingModeMenu
         case .interval: continuousIntervalMenu
         case .format(let control): ConsoleFormatControls(camera: camera, control: control)
-        case .exposure: ConsoleExposureControls(camera: camera) { shutterButton }
+        case .exposure:
+            ConsoleExposureControls(camera: camera) { shutterButton.disabled(shootingPanelDisabled) }
         case .focus: focusMenu
         case .parameterSaves: parameterSavesEntry
         }
@@ -974,15 +970,14 @@ struct ConsoleView: View {
                 .background(Palette.field, in: RoundedRectangle(cornerRadius: 9))
         }
         .buttonStyle(.plain)
-        .disabled(!camera.canControl || camera.gimbalSleeping || camera.continuousShooting)
-        .opacity(camera.canControl && !camera.gimbalSleeping && !camera.continuousShooting ? 1 : 0.5)
+        .disabled(gimbalMovementUnavailable)
+        .opacity(shootingPanelDisabled || gimbalMovementUnavailable ? 0.5 : 1)
         .accessibilityIdentifier(recenter ? "console.gimbal.center" : "console.gimbal.flip")
     }
 
     private var wakeButton: some View {
         Button("console.gimbal.wake", systemImage: "sun.max", action: camera.wakeGimbal)
             .buttonStyle(.bordered)
-            .disabled(camera.busy || camera.processingCapture || camera.albumControlOwner != nil)
             .accessibilityIdentifier("console.gimbal.wake")
     }
 
@@ -1107,6 +1102,7 @@ private struct GimbalModeMenu: View, Equatable {
     let enabled: Bool
     let buttonHeight: CGFloat
     let setMode: (LunaGimbalMode) -> Void
+    @Environment(\.isEnabled) private var panelEnabled
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.modes == rhs.modes && lhs.current == rhs.current && lhs.enabled == rhs.enabled
@@ -1128,7 +1124,7 @@ private struct GimbalModeMenu: View, Equatable {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity, minHeight: buttonHeight)
-                .foregroundStyle(enabled ? Palette.accent : Palette.secondary)
+                .foregroundStyle(panelEnabled && enabled ? Palette.accent : Palette.secondary)
                 .background(Palette.field, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }
@@ -1150,6 +1146,7 @@ private struct GimbalPositionMenu: View, Equatable {
     let setContinuousReturn: (Bool) -> Void
     let remember: () -> Void
     let restore: () -> Void
+    @Environment(\.isEnabled) private var panelEnabled
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.enabled == rhs.enabled && lhs.canRestore == rhs.canRestore
@@ -1181,7 +1178,7 @@ private struct GimbalPositionMenu: View, Equatable {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity, minHeight: buttonHeight)
-                .foregroundStyle(enabled ? Palette.accent : Palette.secondary)
+                .foregroundStyle(panelEnabled && enabled ? Palette.accent : Palette.secondary)
                 .background(Palette.field, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }
@@ -1281,8 +1278,8 @@ struct PreviewSurface: UIViewRepresentable {
         }
 
         func preparePictureInPicture() {
-            guard window != nil, !bounds.isEmpty, displayLayer?.superlayer === layer else { return }
-            pictureInPicture?.sourceDidAttach()
+            guard window != nil, !bounds.isEmpty, let displayLayer, displayLayer.superlayer === layer else { return }
+            pictureInPicture?.attachSource(below: displayLayer)
         }
     }
 }
@@ -1336,10 +1333,10 @@ struct GimbalPad: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("console.gimbal.joystick")
         .accessibilityHint("console.gimbal.joystickHint")
-        .accessibilityAction(named: Text("console.gimbal.up")) { nudge(0, 0.5) }
-        .accessibilityAction(named: Text("console.gimbal.down")) { nudge(0, -0.5) }
-        .accessibilityAction(named: Text("console.gimbal.left")) { nudge(-0.5, 0) }
-        .accessibilityAction(named: Text("console.gimbal.right")) { nudge(0.5, 0) }
+        .accessibilityAction(named: Text("console.gimbal.up")) { if enabled { nudge(0, 0.5) } }
+        .accessibilityAction(named: Text("console.gimbal.down")) { if enabled { nudge(0, -0.5) } }
+        .accessibilityAction(named: Text("console.gimbal.left")) { if enabled { nudge(-0.5, 0) } }
+        .accessibilityAction(named: Text("console.gimbal.right")) { if enabled { nudge(0.5, 0) } }
     }
 
     private func stop() {

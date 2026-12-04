@@ -15,7 +15,9 @@ final class CameraController {
     /// 8234 图传宽高；横竖拍切换时往往先于解码器 pictureSize 到达。
     private(set) var streamPreviewSize: CGSize = .zero
     /// 设备 option 93 `CAMERA_POSTURE`（与摄影 AF option 93 不同命名空间）。
-    private(set) var cameraPosture: UInt64?
+    private(set) var cameraPosture: UInt64? {
+        didSet { pictureInPicture.updateRotation(previewRotationDegrees) }
+    }
     /// 预览旋转角：竖立横平，左右侧倾各 ±90° 竖平。
     var previewRotationDegrees: Int {
         LunaCameraPosture(wire: cameraPosture)?.rotationDegrees ?? 0
@@ -34,10 +36,22 @@ final class CameraController {
         }
     )
     @ObservationIgnored private(set) lazy var pictureInPicture: ConsolePictureInPicture = {
-        let pip = ConsolePictureInPicture(layer: preview.displayLayer)
+        let pip = ConsolePictureInPicture()
         pip.onRestore = { [weak self] in self?.previewRestoreRequest = UUID() }
         pip.onResume = { [weak self] in self?.resumePictureInPictureFeed() }
-        pip.onStartRequested = { [weak self] in self?.requestKeyframe(minimumInterval: 0) }
+        pip.onStartRequested = { [weak self, weak pip] in
+            guard let self else { return }
+            requestKeyframe(minimumInterval: 0)
+            preview.onSourceFrame = { [weak pip] frame in
+                if let buffer = frame.pixelBuffer { pip?.submit(buffer) }
+            }
+            preview.demand.decodedSource = true
+        }
+        pip.onFeedStopped = { [weak self] in
+            guard let self else { return }
+            preview.onSourceFrame = nil
+            preview.demand.decodedSource = false
+        }
         return pip
     }()
     private(set) var phase: CameraConnectionPhase = .idle
@@ -354,6 +368,10 @@ final class CameraController {
         return capture?.isProcessingCapture == true
     }
     var canControl: Bool { canWriteSettings && !syncingSettings }
+    var shootingControlsUnavailable: Bool {
+        !canControl || processingCapture || (!recording && hasPendingSettings)
+            || settingWrites.contains { $0.zoomMode != nil }
+    }
     var recording: Bool { snapshot?.recording.value == .recording }
     var processingCapture: Bool {
         pendingPhoto != nil || capture?.isProcessingCapture == true || snapshot?.recording.value == .transitioning
@@ -384,6 +402,11 @@ final class CameraController {
     var canUsePreviewGestures: Bool {
         canControl && pictureReady && !pictureStalled && !restartingPreview && !processingCapture
             && !pictureInPicture.isActive && shootingMode == reportedMode && shootingMode != nil
+    }
+
+    var canFocusPreview: Bool {
+        guard !tracking.active, canUsePreviewGestures, let shootingMode else { return false }
+        return cameraProfile?.focusChoices(for: shootingMode).isEmpty == false
     }
 
     var canTrackSubject: Bool {
@@ -554,6 +577,7 @@ final class CameraController {
             continuousPhoto = false
         }
         albumControlOwner = nil
+        pictureInPicture.resetFrames()
         preview.reset()
     }
 
@@ -1081,7 +1105,7 @@ final class CameraController {
     }
 
     func focusPreview(at point: CGPoint, aspect: Double) -> Bool {
-        guard canUsePreviewGestures, let shootingMode, cameraProfile?.focusChoices(for: shootingMode).isEmpty == false else { return false }
+        guard canFocusPreview else { return false }
         return sendPreviewCommand(title: "console.preview.focusFailed") { completion in
             try subjectTracking.focus(x: Double(point.x), y: Double(point.y), aspectRatio: aspect, finished: completion)
         }

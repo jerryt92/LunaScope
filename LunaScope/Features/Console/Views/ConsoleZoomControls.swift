@@ -8,7 +8,7 @@ struct ConsoleZoomControls: View {
     static let barHeight: CGFloat = 80
     let camera: CameraController
     let limits: ConsoleZoom
-    @GestureState private var gestureActive = false
+    let gestureActive: GestureState<Bool>
     @State private var drag: Drag?
 
     var body: some View {
@@ -75,7 +75,9 @@ struct ConsoleZoomControls: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
-                .updating($gestureActive) { _, active, _ in active = true }
+                .updating(gestureActive) { _, active, _ in
+                    if enabled { active = true }
+                }
                 .onChanged { value in
                     guard enabled else { return }
                     let position = (Double(value.location.x) - inset) / span
@@ -97,8 +99,8 @@ struct ConsoleZoomControls: View {
         .compositingGroup()
         .opacity(enabled ? 1 : 0.6)
         .transaction { $0.animation = nil }
-        .task(id: gestureActive) {
-            if !gestureActive { drag = nil }
+        .task(id: gestureActive.wrappedValue) {
+            if !gestureActive.wrappedValue { drag = nil }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("console.settings.zoom")
