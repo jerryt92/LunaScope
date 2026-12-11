@@ -87,6 +87,9 @@ final class CameraController {
         return displayed.hasValues ? displayed : nil
     }
     private(set) var readingPhotoFormat = false
+    private(set) var timeShiftNormalSpeed = false
+    private var changingTimeShiftSpeed = false
+    @ObservationIgnored private var timeShiftSpeedTask: Task<Void, Never>?
     private(set) var verifyingConnection = false
     @ObservationIgnored private var foregroundProbe: Task<Void, Never>?
     @ObservationIgnored private var foregroundProbeID: UUID?
@@ -298,6 +301,9 @@ final class CameraController {
                 self.presentGimbalLimitIfNeeded(status)
             }
             if let mode = reportedMode {
+                if showsTimeShiftSpeedControl, !changingTimeShiftSpeed, let normalSpeed = settings.timeShiftNormalSpeed {
+                    timeShiftNormalSpeed = normalSpeed
+                }
                 var next = ConsoleParameters(mode: mode)
                 next.ingest(settings)
                 if next.hasValues { acceptReported(next) }
@@ -373,6 +379,10 @@ final class CameraController {
             || settingWrites.contains { $0.zoomMode != nil }
     }
     var recording: Bool { snapshot?.recording.value == .recording }
+    var showsTimeShiftSpeedControl: Bool { recording && reportedMode == .timeShift }
+    var canToggleTimeShiftSpeed: Bool {
+        showsTimeShiftSpeedControl && canControl && !processingCapture && !changingTimeShiftSpeed
+    }
     var processingCapture: Bool {
         pendingPhoto != nil || capture?.isProcessingCapture == true || snapshot?.recording.value == .transitioning
     }
@@ -540,6 +550,7 @@ final class CameraController {
         phase = .idle
         cameras = []
         snapshot = nil
+        refreshTimeShiftSpeed()
         recordingZoomAnchor = nil
         reportedMode = nil
         capture = nil
@@ -756,6 +767,7 @@ final class CameraController {
     }
 
     private func adoptSnapshot(_ value: CameraSnapshot) {
+        let hadTimeShiftSpeedControl = showsTimeShiftSpeedControl
         if value.recording.value == .recording {
             if recordingZoomAnchor == nil {
                 recordingZoomAnchor = value.settings[.zoom]?.value?.numericValue ?? reportedParameters?.zoom
@@ -764,6 +776,51 @@ final class CameraController {
             recordingZoomAnchor = nil
         }
         if snapshot != value { snapshot = value }
+        if hadTimeShiftSpeedControl != showsTimeShiftSpeedControl { refreshTimeShiftSpeed() }
+    }
+
+    private func refreshTimeShiftSpeed() {
+        timeShiftSpeedTask?.cancel()
+        timeShiftSpeedTask = nil
+        changingTimeShiftSpeed = false
+        timeShiftNormalSpeed = false
+        guard showsTimeShiftSpeedControl, let target = session else { return }
+        timeShiftSpeedTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let normalSpeed = try await commands(through: target).readTimeShiftNormalSpeed()
+                guard !Task.isCancelled, session === target, showsTimeShiftSpeedControl else { return }
+                if let normalSpeed { timeShiftNormalSpeed = normalSpeed }
+            } catch {
+                if !Task.isCancelled { AppLog.error(error, context: "console.timeShiftSpeed.read") }
+            }
+        }
+    }
+
+    func toggleTimeShiftSpeed() {
+        guard canToggleTimeShiftSpeed, let target = session else { return }
+        timeShiftSpeedTask?.cancel()
+        let normalSpeed = !timeShiftNormalSpeed
+        changingTimeShiftSpeed = true
+        timeShiftSpeedTask = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            defer {
+                if !Task.isCancelled { changingTimeShiftSpeed = false }
+            }
+            do {
+                guard showsTimeShiftSpeedControl, !processingCapture, !busy else { return }
+                try await commands(through: target).writeTimeShiftNormalSpeed(normalSpeed)
+                guard !Task.isCancelled, showsTimeShiftSpeedControl else { return }
+                timeShiftNormalSpeed = normalSpeed
+                showNotice(normalSpeed ? String(localized: "console.lapse.switchedToNormal")
+                    : String(localized: "console.lapse.switchedToAuto"), seconds: 1.3)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, showsTimeShiftSpeedControl else { return }
+                report(String(localized: "console.error.setting"), error: error)
+            }
+        }
     }
 
     var zoomLimits: ConsoleZoom? {
@@ -1232,6 +1289,19 @@ final class CameraController {
 
     /// 在当前模式的相机格式菜单内选择组合规格。
     /// 照片下若当前开着实况且目标规格不支持，先关实况再写入规格。
+    func setLapseSetting(_ control: ConsoleLapseControl, value: UInt64) {
+        guard canEditShootingSettings, let mode = shootingMode, mode == reportedMode,
+              ConsoleLapseControl.available(in: mode).contains(control), control.supports(value),
+              parameters?[keyPath: control.field] != value else { return }
+
+        var changes = ConsoleParameters(mode: mode)
+        changes[keyPath: control.field] = value
+        enqueueParameters(changes, title: String(localized: "console.error.setting"),
+                          coalesceKey: "lapse.\(mode).\(control.rawValue)") { commands, isCurrent in
+            try await commands.writeLapseSetting(control, value: value, in: mode, isCurrent: isCurrent)
+        }
+    }
+
     func setFormat(_ code: UInt64) {
         guard canEditShootingSettings, let mode = shootingMode, let cameraProfile, parameters?.format != code,
               cameraProfile.supports(code, in: mode) else { return }
@@ -1682,14 +1752,10 @@ final class CameraController {
         enqueueSetting(title, coalesceKey: "apply.\(settings.mode)") { controller, target, isCurrent in
             try await controller.applyMode(mode, through: target)
             guard isCurrent() else { throw CancellationError() }
-            let exposureMode = try await controller.commands(through: target).apply(saved, isCurrent: isCurrent)
+            let confirmed = try await controller.commands(through: target).apply(saved, isCurrent: isCurrent)
             try controller.validate(target)
             guard isCurrent() else { throw CancellationError() }
-            if let exposureMode {
-                var confirmed = ConsoleParameters(mode: mode)
-                confirmed.exposureControlMode = exposureMode
-                controller.acceptReported(confirmed)
-            }
+            if confirmed.hasValues { controller.acceptReported(confirmed) }
             if let success { controller.showNotice(success) }
         }
     }
@@ -1894,6 +1960,8 @@ final class CameraController {
             guard attempt == token, session === target else { return }
             await backend.refreshSettings()
             guard attempt == token else { return }
+            cancelParameterRead()
+            invalidateLapseRead()
             scheduleParameterRead()
         }
     }
@@ -2174,9 +2242,12 @@ final class CameraController {
 
     private func adoptMode(_ mode: LunaShootingMode) {
         guard reportedMode != mode else { return }
+        let hadTimeShiftSpeedControl = showsTimeShiftSpeedControl
         cancelParameterRead()
         subjectTracking.clear()
         reportedMode = mode
+        if hadTimeShiftSpeedControl != showsTimeShiftSpeedControl { refreshTimeShiftSpeed() }
+        invalidateLapseRead()
         restoreContinuousPreference(for: mode)
         if connected {
             pictureStalled = false
@@ -2196,6 +2267,15 @@ final class CameraController {
 
     func retryPhotoFormat() { scheduleParameterRead() }
 
+    func retryLapseSettings() { scheduleParameterRead() }
+
+    private func invalidateLapseRead() {
+        guard let mode = reportedMode else { return }
+        for control in ConsoleLapseControl.available(in: mode) {
+            reportedBanks[ConsoleCaptureMode(mode)]?[keyPath: control.field] = nil
+        }
+    }
+
     private func cancelParameterRead() {
         parameterReadTask?.cancel()
         parameterReadTask = nil
@@ -2203,14 +2283,21 @@ final class CameraController {
         readingPhotoFormat = false
     }
 
-    /// 等连接可以控制后单独读取照片格式。首个回复缺字段时继续重试。
+    /// 补读常规刷新未包含的照片与延时选项。
     private func scheduleParameterRead() {
-        guard connected, let cameraProfile, reportedMode == .photo, parameterReadTask == nil,
-              (cameraProfile.rawPhoto && reportedParameters?.rawCapture == nil)
-                || (!cameraProfile.livePhotoFormatIDs.isEmpty && reportedParameters?.livePhoto == nil) else { return }
+        guard connected, let cameraProfile, let mode = reportedMode, parameterReadTask == nil else { return }
+        let lapseControls = ConsoleLapseControl.available(in: mode)
+        func needsLapseRead() -> Bool {
+            lapseControls.contains { reportedParameters?[keyPath: $0.field] == nil }
+        }
+        let readsPhoto = mode == .photo && (
+            (cameraProfile.rawPhoto && reportedParameters?.rawCapture == nil)
+            || (!cameraProfile.livePhotoFormatIDs.isEmpty && reportedParameters?.livePhoto == nil)
+        )
+        guard readsPhoto || needsLapseRead() else { return }
         let id = UUID()
         parameterReadID = id
-        readingPhotoFormat = true
+        readingPhotoFormat = readsPhoto
         parameterReadTask = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -2225,10 +2312,10 @@ final class CameraController {
             var lastError: Error?
             while clock.now < deadline {
                 do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-                guard parameterReadID == id, connected, reportedMode == .photo else { return }
-                let needsRAW = cameraProfile.rawPhoto && reportedParameters?.rawCapture == nil
-                let needsLive = !cameraProfile.livePhotoFormatIDs.isEmpty && reportedParameters?.livePhoto == nil
-                if !needsRAW && !needsLive { return }
+                guard parameterReadID == id, connected, reportedMode == mode else { return }
+                let needsRAW = readsPhoto && cameraProfile.rawPhoto && reportedParameters?.rawCapture == nil
+                let needsLive = readsPhoto && !cameraProfile.livePhotoFormatIDs.isEmpty && reportedParameters?.livePhoto == nil
+                if !needsRAW && !needsLive && !needsLapseRead() { return }
                 guard albumControlOwner == nil, !busy, !syncingSettings, !restartingPreview,
                       let target = session, target.admitsControl else { continue }
                 let commands = ConsoleCameraCommands(session: target, profile: cameraProfile, checkIdle: {}) { mode in
@@ -2238,6 +2325,14 @@ final class CameraController {
                           self.backend.functionMode == mode.functionMode.rawValue else { throw CancellationError() }
                 }
                 do {
+                    if !lapseControls.isEmpty {
+                        let fresh = try await commands.readLapseSettings(in: mode)
+                        guard parameterReadID == id, reportedMode == mode else { return }
+                        if busy || syncingSettings || albumControlOwner != nil { continue }
+                        acceptReported(fresh)
+                        if needsLapseRead() { continue }
+                        return
+                    }
                     if needsRAW {
                         let fresh = try await commands.readPhotoFormat()
                         guard parameterReadID == id, reportedMode == .photo else { return }
@@ -2259,7 +2354,7 @@ final class CameraController {
                     lastError = error
                 }
             }
-            if let lastError { AppLog.error(lastError, context: "console.photoFormat.read") }
+            if let lastError { AppLog.error(lastError, context: "console.parameters.read") }
         }
     }
 

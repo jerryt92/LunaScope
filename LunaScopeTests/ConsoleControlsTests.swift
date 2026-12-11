@@ -11,6 +11,50 @@ final class ConsoleControlsTests: XCTestCase {
         try XCTUnwrap(ConsoleCameraProfile.matching("Insta360 Luna Ultra"))
     }
 
+    @MainActor
+    func testLapseSettingsReadbackAndPresetModeIsolation() throws {
+        let profile = try ultraProfile()
+        let fields = try ProtoMessage.integer(field: 57, value: 1)
+        let response = try ProtoMessage.integer(field: 1, value: 54)
+            + ProtoMessage.blob(field: 2, value: fields)
+        let report = try LunaPhotographySettings(response: response)
+
+        var timeShift = ConsoleParameters(mode: .timeShift)
+        timeShift.ingest(report)
+        XCTAssertEqual(report.timeShiftNormalSpeed, true)
+        XCTAssertEqual(timeShift.lapseDurationSeconds, 0)
+        XCTAssertNil(timeShift.timelapseIntervalMilliseconds)
+
+        let saved = timeShift.restorable(for: profile)
+        let decoded = try JSONDecoder().decode(ConsoleParameters.self, from: JSONEncoder().encode(saved))
+        XCTAssertEqual(decoded, saved)
+        XCTAssertTrue(decoded.isConfirmed(by: timeShift))
+
+        var timelapse = ConsoleParameters(mode: .timelapse)
+        timelapse.ingest(report)
+        XCTAssertEqual(timelapse.lapseDurationSeconds, 0)
+        XCTAssertEqual(ConsoleLapseControl.available(in: .timelapse), [.interval, .duration])
+        XCTAssertEqual(ConsoleLapseControl.available(in: .timeShift), [.duration])
+        XCTAssertTrue(ConsoleLapseControl.available(in: .video).isEmpty)
+
+        let unrelated = try LunaPhotographySettings(response: Data())
+        XCTAssertNil(unrelated.maxRecordTime)
+        XCTAssertNil(unrelated.timeShiftNormalSpeed)
+        let automatic = try LunaPhotographySettings(response: ProtoMessage.integer(field: 1, value: 57)
+            + ProtoMessage.blob(field: 2, value: Data()))
+        XCTAssertEqual(automatic.timeShiftNormalSpeed, false)
+    }
+
+    func testTimelapseIntervalRequestPreservesDuration() throws {
+        let request = try LunaProtocol.setTimelapseInterval(milliseconds: 500)
+        XCTAssertEqual(request.command, .setTimelapseOptions)
+        let body = try ProtoMessage(request.body)
+        XCTAssertEqual(try body.unsigned(2), 1)
+        let options = try ProtoMessage(XCTUnwrap(body.optionalBytes(1)))
+        XCTAssertEqual(try options.unsigned(1), UInt64(UInt32.max))
+        XCTAssertEqual(try options.unsigned(2), 500)
+    }
+
     /// 测试用临时目录 + 隔离 UserDefaults；参数保存进目录，会话态进 suite。
     private func makeParameterSaveStore() throws -> (store: ParameterSaveStore, directory: URL) {
         let directory = FileManager.default.temporaryDirectory

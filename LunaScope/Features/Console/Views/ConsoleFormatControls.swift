@@ -86,86 +86,76 @@ struct ConsoleFormatControls: View {
     private var photoRAWMenu: some View {
         let raw = camera.parameters?.rawCapture
         let value = raw.map { $0 ? "JPG + RAW" : "JPG" }
-        return Menu {
-            Button { camera.setPhotoRAW(false) } label: { selection("JPG", raw == false) }
-                .disabled(raw == nil)
-            Button { camera.setPhotoRAW(true) } label: { selection("JPG + RAW", raw == true) }
-                .disabled(raw == nil)
-            if raw == nil {
-                Button("common.retry", action: camera.retryPhotoFormat)
-            }
-        } label: {
-            ConsoleMenuLabel(title: "console.format.photoFormat",
-                             value: value ?? (camera.readingPhotoFormat ? String(localized: "console.capture.working")
-                                               : String(localized: "permissions.status.unknown")))
-        }
-        .consoleMenu(raw == nil ? camera.connected && !camera.readingPhotoFormat : camera.canEditShootingSettings)
-        .accessibilityIdentifier("console.format.raw")
+        let unavailable = camera.readingPhotoFormat ? String(localized: "console.capture.working")
+            : String(localized: "permissions.status.unknown")
+        return ConsoleChoiceMenu(
+            title: "console.format.photoFormat",
+            value: value ?? unavailable,
+            identifier: "console.format.raw",
+            enabled: raw == nil ? camera.connected && !camera.readingPhotoFormat : camera.canEditShootingSettings,
+            camera: camera,
+            options: [
+                .init(value: false, title: "JPG", selected: raw == false, enabled: raw != nil),
+                .init(value: true, title: "JPG + RAW", selected: raw == true, enabled: raw != nil),
+            ],
+            extraAction: raw == nil ? .init(title: String(localized: "common.retry"), perform: camera.retryPhotoFormat) : nil,
+            select: camera.setPhotoRAW
+        )
+        .equatable()
     }
 
     private var videoRatioMenu: some View {
         let all = videoFormats
         let current = currentVideo
-        let ratios = unique(all.map(\.aspectLabel))
-        return Menu {
-            ForEach(ratios, id: \.self) { ratio in
-                Button {
-                    let options = all.filter { $0.aspectLabel == ratio }
-                    if let choice = ConsoleCaptureFormats.closestVideo(options, to: current) {
-                        camera.setFormat(choice.rawValue)
-                    }
-                } label: { selection(ratio, current?.aspectLabel == ratio) }
-            }
-        } label: { ConsoleMenuLabel(title: "console.format.ratio", value: current?.aspectLabel) }
-        .consoleMenu(camera.canEditShootingSettings && !ratios.isEmpty)
-        .accessibilityIdentifier("console.format.ratio")
+        let options = unique(all.map(\.aspectLabel)).compactMap { ratio -> ConsoleChoiceMenu<UInt64>.Option? in
+            guard let choice = ConsoleCaptureFormats.closestVideo(all.filter { $0.aspectLabel == ratio }, to: current)
+            else { return nil }
+            return .init(id: ratio, value: choice.rawValue, title: ratio, selected: current?.aspectLabel == ratio)
+        }
+        return videoMenu("console.format.ratio", value: current?.aspectLabel, identifier: "console.format.ratio", options: options)
     }
 
     private var videoSizeMenu: some View {
-        let all = videoFormats
         let current = currentVideo
-        let ratios = unique(all.map(\.aspectLabel))
-        let sameRatio = all.filter { $0.aspectLabel == (current?.aspectLabel ?? ratios.first) }
-        let sizes = unique(sameRatio.map(VideoSize.init))
-        return Menu {
-            ForEach(sizes, id: \.self) { size in
-                Button {
-                    let matches = sameRatio.filter { VideoSize($0) == size }
-                    if let choice = ConsoleCaptureFormats.closestVideo(matches, to: current) {
-                        camera.setFormat(choice.rawValue)
-                    }
-                } label: {
-                    selection(resolution(size.width, size.height), current.map(VideoSize.init) == size)
-                }
-            }
-        } label: {
-            ConsoleMenuLabel(title: "console.format.resolution",
-                             value: current.map { resolution($0.width, $0.height) })
+        let formats = currentAspectFormats
+        let options = unique(formats.map(VideoSize.init)).compactMap { size -> ConsoleChoiceMenu<UInt64>.Option? in
+            guard let choice = ConsoleCaptureFormats.closestVideo(formats.filter { VideoSize($0) == size }, to: current)
+            else { return nil }
+            return .init(id: "\(size.width)x\(size.height)", value: choice.rawValue, title: resolution(size.width, size.height),
+                         selected: current.map(VideoSize.init) == size)
         }
-        .consoleMenu(camera.canEditShootingSettings && !sizes.isEmpty)
-        .accessibilityIdentifier("console.format.resolution")
+        return videoMenu(
+            "console.format.resolution", value: current.map { resolution($0.width, $0.height) },
+            identifier: "console.format.resolution", options: options
+        )
     }
 
     private var frameRateMenu: some View {
-        let all = videoFormats
         let current = currentVideo
-        let ratios = unique(all.map(\.aspectLabel))
-        let sameRatio = all.filter { $0.aspectLabel == (current?.aspectLabel ?? ratios.first) }
-        let sizes = unique(sameRatio.map(VideoSize.init))
-        let currentSize = current.map(VideoSize.init)
-        let sameSize = sameRatio.filter { VideoSize($0) == (currentSize ?? sizes.first) }
-        return Menu {
-            ForEach(sameSize, id: \.rawValue) { choice in
-                Button { camera.setFormat(choice.rawValue) } label: {
-                    selection(frameRate(choice.framesPerSecond), current?.rawValue == choice.rawValue)
-                }
-            }
-        } label: {
-            ConsoleMenuLabel(title: "console.format.frameRate",
-                             value: current.map { frameRate($0.framesPerSecond) })
+        let formats = currentAspectFormats
+        let size = (current ?? formats.first).map(VideoSize.init)
+        let options: [ConsoleChoiceMenu<UInt64>.Option] = formats.filter { VideoSize($0) == size }.map { choice in
+            .init(value: choice.rawValue, title: frameRate(choice.framesPerSecond), selected: current?.rawValue == choice.rawValue)
         }
-        .consoleMenu(camera.canEditShootingSettings && !sameSize.isEmpty)
-        .accessibilityIdentifier("console.format.frameRate")
+        return videoMenu(
+            "console.format.frameRate", value: current.map { frameRate($0.framesPerSecond) },
+            identifier: "console.format.frameRate", options: options
+        )
+    }
+
+    private var currentAspectFormats: [LunaVideoResolution] {
+        let all = videoFormats
+        let ratio = (currentVideo ?? all.first)?.aspectLabel
+        return all.filter { $0.aspectLabel == ratio }
+    }
+
+    private func videoMenu(
+        _ title: LocalizedStringKey, value: String?, identifier: String, options: [ConsoleChoiceMenu<UInt64>.Option]
+    ) -> some View {
+        ConsoleChoiceMenu(title: title, value: value, identifier: identifier,
+                          enabled: camera.canEditShootingSettings && !options.isEmpty,
+                          camera: camera, options: options, select: camera.setFormat)
+            .equatable()
     }
 
     private var videoFormats: [LunaVideoResolution] {
@@ -198,12 +188,6 @@ struct ConsoleFormatControls: View {
         case .standard: String(localized: "console.format.standardPhoto")
         case .ultra: String(localized: "console.format.ultraPhoto")
         }
-    }
-
-    @ViewBuilder
-    private func selection(_ text: String, _ selected: Bool) -> some View {
-        if selected { Label(text, systemImage: "checkmark") }
-        else { Text(text) }
     }
 
     private nonisolated struct VideoSize: Hashable {
@@ -332,51 +316,5 @@ private struct PhotoSizeSheet: View {
                 ?? draft.formats.first(where: { $0.quality == quality }) else { return }
         if format.ratio != ratio { self.ratio = format.ratio }
         camera.setFormat(format.id)
-    }
-}
-
-/// 菜单显示相机回读值，缺少回读时保持待确认状态。
-struct ConsoleMenuLabel: View {
-    static let spacing: CGFloat = 5
-    static let minHeight: CGFloat = 32
-    /// 每个配置项的最小宽度。放不下就换行，避免把标题挤到不可读。
-    static let minItemWidth: CGFloat = 132
-    let title: LocalizedStringKey
-    let value: String?
-    var isMenu = true
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(Palette.secondary)
-            HStack(spacing: 3) {
-                Text(value ?? "—")
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(isMenu && value != nil ? Palette.accent : Palette.secondary)
-                Spacer(minLength: 0)
-                if isMenu {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(Palette.secondary)
-                        .accessibilityHidden(true)
-                }
-            }
-        }
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .frame(maxWidth: .infinity, minHeight: Self.minHeight, alignment: .leading)
-        .background(isMenu ? Palette.field : Palette.background, in: RoundedRectangle(cornerRadius: 7))
-        .contentShape(Rectangle())
-    }
-}
-
-extension View {
-    func consoleMenu(_ enabled: Bool) -> some View {
-        menuOrder(.fixed)
-            .menuActionDismissBehavior(.disabled)
-            .disabled(!enabled)
     }
 }

@@ -726,3 +726,11 @@
 "trajectory.connectionLost" = "Camera connection interrupted";
 "trajectory.intervalTooShort" = "Choose an interval longer than the shutter speed.";
 "trajectory.otherCamera" = "These keyframes belong to a different camera.";
+
+"console.lapse.speed" = "TimeShift speed";
+"console.lapse.normalSpeed" = "1× speed";
+"console.lapse.autoSpeed" = "Auto";
+"console.lapse.switchedToNormal" = "Switched to 1x speed";
+"console.lapse.switchedToAuto" = "Switched to Auto";
+"console.lapse.duration" = "Shoot length";
+"console.lapse.untilStopped" = "Until stopped";

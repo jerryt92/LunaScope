@@ -198,6 +198,8 @@ struct ConsoleParameters: Codable, Equatable {
     var sharpness: UInt64?
     var rawCapture: Bool?
     var livePhoto: Bool?
+    var timelapseIntervalMilliseconds: UInt64?
+    var lapseDurationSeconds: UInt64?
     /// App 侧连续拍照；相机仍是单张照片模式，不进机身回读。
     var continuousPhoto: Bool?
     /// 连续拍照间隔；仅在 `continuousPhoto == true` 时有意义。
@@ -222,6 +224,9 @@ struct ConsoleParameters: Codable, Equatable {
         sharpness = changes.sharpness ?? sharpness
         rawCapture = changes.rawCapture ?? rawCapture
         livePhoto = changes.livePhoto ?? livePhoto
+        for control in ConsoleLapseControl.available(in: mode.native) {
+            if let value = changes[keyPath: control.field] { self[keyPath: control.field] = value }
+        }
         continuousPhoto = changes.continuousPhoto ?? continuousPhoto
         continuousInterval = changes.continuousInterval ?? continuousInterval
     }
@@ -251,6 +256,9 @@ struct ConsoleParameters: Codable, Equatable {
         if let contrast = value.contrast { self.contrast = contrast }
         if let saturation = value.saturation { self.saturation = saturation }
         if let sharpness = value.sharpness { self.sharpness = sharpness }
+        if mode == .timelapse || mode == .timeShift, let duration = value.maxRecordTime {
+            lapseDurationSeconds = duration
+        }
     }
 
     /// 只解析请求包含照片格式的回复。成功回读的照片尺寸或选项回显才能证明省略的 RAW 为默认 JPG。
@@ -285,6 +293,12 @@ struct ConsoleParameters: Codable, Equatable {
         var copy = self
         let native = mode.native
         if let format, !profile.supports(format, in: native) { copy.format = nil }
+        let lapseControls = ConsoleLapseControl.available(in: native)
+        for control in ConsoleLapseControl.allCases {
+            if let value = copy[keyPath: control.field], !lapseControls.contains(control) || !control.supports(value) {
+                copy[keyPath: control.field] = nil
+            }
+        }
         let targetFormat = copy.format ?? currentFormat
         if let exposure {
             let isoAllowed = exposure.iso.map { value in
@@ -424,6 +438,10 @@ struct ConsoleParameters: Codable, Equatable {
         if livePhoto != nil, applicable.livePhoto != livePhoto {
             labels.append(String(localized: "console.parameterSaves.field.livePhoto"))
         }
+        for control in ConsoleLapseControl.allCases
+        where self[keyPath: control.field] != applicable[keyPath: control.field] {
+            labels.append(String(localized: control.title))
+        }
         if continuousPhoto == true, applicable.continuousPhoto != true {
             labels.append(String(localized: "console.parameterSaves.field.continuousPhoto"))
         }
@@ -477,6 +495,9 @@ struct ConsoleParameters: Codable, Equatable {
             && (sharpness == nil || sharpness == current.sharpness)
             && (rawCapture == nil || rawCapture == current.rawCapture)
             && (livePhoto == nil || livePhoto == current.livePhoto)
+            && ConsoleLapseControl.available(in: mode.native).allSatisfy { control in
+                self[keyPath: control.field].map { current[keyPath: control.field] == $0 } ?? true
+            }
             && (zoom.map { expected in current.zoom.map { abs($0 - expected) <= 0.03 } == true } ?? true)
     }
 
@@ -485,6 +506,7 @@ struct ConsoleParameters: Codable, Equatable {
             || breathingCompensation != nil || contrast != nil || saturation != nil || sharpness != nil
             || exposureControlMode != nil || exposureBiasTenths != nil || faceMetering != nil
             || rawCapture != nil || livePhoto != nil
+            || timelapseIntervalMilliseconds != nil || lapseDurationSeconds != nil
             || continuousPhoto == true
     }
 
@@ -507,6 +529,11 @@ struct ConsoleParameters: Codable, Equatable {
         }
         if let code = format {
             parts.append(Self.formatSummary(code: code, mode: native, profile: profile))
+        }
+        for control in ConsoleLapseControl.available(in: native) {
+            if let value = self[keyPath: control.field] {
+                parts.append("\(String(localized: control.title)) \(control.label(value))")
+            }
         }
         if let exposure {
             parts.append(contentsOf: exposure.summaryParts)

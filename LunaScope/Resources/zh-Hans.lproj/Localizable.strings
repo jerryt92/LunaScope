@@ -726,3 +726,11 @@
 "trajectory.connectionLost" = "相机连接中断";
 "trajectory.intervalTooShort" = "请将拍摄间隔设得比快门时间长。";
 "trajectory.otherCamera" = "这些关键点属于另一台相机。";
+
+"console.lapse.speed" = "移动延时倍率";
+"console.lapse.normalSpeed" = "常速 1×";
+"console.lapse.autoSpeed" = "自动倍率";
+"console.lapse.switchedToNormal" = "已切换到常速 1x";
+"console.lapse.switchedToAuto" = "已切换到自动倍率";
+"console.lapse.duration" = "录制时长";
+"console.lapse.untilStopped" = "手动停止";

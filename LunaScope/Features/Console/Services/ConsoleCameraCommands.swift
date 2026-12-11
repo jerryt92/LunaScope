@@ -19,6 +19,66 @@ struct ConsoleCameraCommands {
         return try await read(mode, options: options, requireValues: true)
     }
 
+    func readLapseSettings(in mode: LunaShootingMode) async throws -> ConsoleParameters {
+        let controls = ConsoleLapseControl.available(in: mode)
+        let types = controls.compactMap { $0.photographyType?.rawValue }
+        var parameters = try await read(mode, options: types, requireValues: false)
+        if mode == .timelapse {
+            parameters.timelapseIntervalMilliseconds = try await readTimelapseInterval()
+        }
+        guard controls.contains(where: { parameters[keyPath: $0.field] != nil }) else {
+            throw ControlError.readbackMismatch
+        }
+        return parameters
+    }
+
+    private func readTimelapseInterval() async throws -> UInt64? {
+        try validate(.timelapse)
+        let response = try await session.control(LunaProtocol.timelapseOptionsRequest, timeout: .seconds(3))
+        try validate(.timelapse)
+        let interval = try LunaProtocol.timelapseOptions(response: response).intervalMilliseconds
+        return interval > 0 && interval <= UInt64(UInt32.max) ? interval : nil
+    }
+
+    func readTimeShiftNormalSpeed() async throws -> Bool? {
+        let mode = LunaShootingMode.timeShift
+        try validate(mode)
+        let option = LunaPhotographyType.timeShiftNormalSpeed
+        let request = try LunaProtocol.getPhotographyOptions([option.rawValue], mode: mode.functionMode.rawValue)
+        let response = try await session.control(request, timeout: .seconds(2))
+        try validate(mode)
+        let settings = try LunaPhotographySettings(response: response)
+        guard settings.functionMode == nil || settings.functionMode == mode.functionMode.rawValue else {
+            throw ControlError.modeChanged
+        }
+        return settings.timeShiftNormalSpeed
+    }
+
+    func writeTimeShiftNormalSpeed(_ enabled: Bool) async throws {
+        let mode = LunaShootingMode.timeShift
+        try validate(mode)
+        let request = try LunaProtocol.setPhotographyValue(.timeShiftNormalSpeed, enabled ? 1 : 0,
+                                                           functionMode: mode.functionMode.rawValue)
+        // 此开关在移动延时录像中生效，不能走写前要求空闲的设置链路。
+        _ = try await session.control(request, timeout: .seconds(2))
+        try validate(mode)
+    }
+
+    func writeLapseSetting(_ control: ConsoleLapseControl, value: UInt64, in mode: LunaShootingMode,
+                           isCurrent: @escaping () -> Bool) async throws -> ConsoleParameters {
+        guard ConsoleLapseControl.available(in: mode).contains(control), control.supports(value) else {
+            throw ControlError.settingUnavailable
+        }
+        if let type = control.photographyType {
+            let request = try LunaProtocol.setPhotographyValue(type, value, functionMode: mode.functionMode.rawValue)
+            return try await write(request, in: mode, options: [type.rawValue], confirmsFromSet: false,
+                                   isCurrent: isCurrent) { $0[keyPath: control.field] == value }
+        }
+        let request = try LunaProtocol.setTimelapseInterval(milliseconds: UInt32(value))
+        return try await write(request, in: mode, readsTimelapseInterval: true,
+                               confirmsFromSet: false, isCurrent: isCurrent) { $0.timelapseIntervalMilliseconds == value }
+    }
+
     /// 首连时优先读取照片规格，允许在拍摄状态尚未到达时进行这次只读请求。
     func readPhotoFormat() async throws -> ConsoleParameters {
         let settings = try await read(.photo, options: [25, 40], requireValues: true)
@@ -52,11 +112,12 @@ struct ConsoleCameraCommands {
 
     /// 先确认 A／M 已切换，再按序写入该模式的参数。
     func apply(_ selection: ConsoleParameters,
-               isCurrent: @escaping () -> Bool = { true }) async throws -> LunaIQ3AMode? {
+               isCurrent: @escaping () -> Bool = { true }) async throws -> ConsoleParameters {
         let mode = selection.mode.native
         let bank = mode.functionMode.rawValue
         let saved = selection.restorable(for: profile, currentFormat: selection.format, firmware: firmware)
-        guard saved.hasValues else { return nil }
+        var confirmed = ConsoleParameters(mode: mode)
+        guard saved.hasValues else { return confirmed }
         try validate(mode)
         try await waitUntilIdle(isCurrent: isCurrent)
         try validate(mode)
@@ -81,7 +142,7 @@ struct ConsoleCameraCommands {
             try await push(try LunaProtocol.setZoomScale(zoom, functionMode: bank), isCurrent: isCurrent)
         }
         if let exposureMode = saved.exposureControlMode {
-            _ = try await writeExposureControlMode(exposureMode, in: mode, isCurrent: isCurrent)
+            confirmed.exposureControlMode = try await writeExposureControlMode(exposureMode, in: mode, isCurrent: isCurrent).exposureControlMode
         }
         if let exposure = saved.exposure, exposure.isComplete, mode != .pano {
             try await push(try exposure.request(mode: mode), isCurrent: isCurrent)
@@ -116,7 +177,12 @@ struct ConsoleCameraCommands {
         if mode == .photo, let live = saved.livePhoto {
             try await push(ConsoleLivePhoto.request(live), isCurrent: isCurrent)
         }
-        return saved.exposureControlMode
+        for control in ConsoleLapseControl.available(in: mode) {
+            if let value = saved[keyPath: control.field] {
+                confirmed.merge(try await writeLapseSetting(control, value: value, in: mode, isCurrent: isCurrent))
+            }
+        }
+        return confirmed
     }
 
     private func push(_ request: LunaRequest, isCurrent: () -> Bool) async throws {
@@ -166,6 +232,7 @@ struct ConsoleCameraCommands {
                options: [UInt32]? = nil,
                settle: Duration = ConsoleCommandPreferences.confirmSettle,
                readsLivePhoto: Bool = false,
+               readsTimelapseInterval: Bool = false,
                confirmsFromSet: Bool = true,
                isCurrent: @escaping () -> Bool = { true },
                confirms: (ConsoleParameters) -> Bool) async throws -> ConsoleParameters {
@@ -190,7 +257,12 @@ struct ConsoleCameraCommands {
             guard isCurrent() else { throw CancellationError() }
             try Task.checkCancellation()
             do {
-                var actual = try await read(mode, options: readOptions, requireValues: false)
+                var actual = ConsoleParameters(mode: mode)
+                if readsTimelapseInterval {
+                    actual.timelapseIntervalMilliseconds = try await readTimelapseInterval()
+                } else {
+                    actual = try await read(mode, options: readOptions, requireValues: false)
+                }
                 if readsLivePhoto && !confirms(actual), let live = try? await readLivePhoto() {
                     actual.livePhoto = live
                 }
@@ -416,6 +488,11 @@ struct ConsoleCameraCommands {
             }
         }
         guard isCurrent() else { throw CancellationError() }
+        for control in ConsoleLapseControl.available(in: mode) {
+            if let value = saved[keyPath: control.field], value != current[keyPath: control.field] {
+                current.merge(try await writeLapseSetting(control, value: value, in: mode, isCurrent: isCurrent))
+            }
+        }
         // 逐项写入已各自确认；不再做整组终检（残留 Max 等会导致 Auto 套用误失败）。
         return current
     }
