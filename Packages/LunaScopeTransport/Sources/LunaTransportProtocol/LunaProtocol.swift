@@ -20,6 +20,7 @@ public enum LunaCommand: UInt16, Sendable {
     case getFileList = 13
     case captureStatus = 15
     case getTimelapseOptions = 17
+    case setTimelapseOptions = 18
     case startTimelapse = 22
     case stopTimelapse = 23
     case getFileInfoList = 38
@@ -70,6 +71,8 @@ public enum LunaPhotographyType: UInt32, Sendable, CaseIterable {
     case faceMetering = 46          // Observed in the whole-panel SET; bool, see LunaMetering
     case flowStateLevel = 43        // GET only
     case zoomScale = 53             // Observed SET
+    case maxRecordTime = 54         // Timelapse recording duration, seconds
+    case timeShiftNormalSpeed = 57  // Normal speed during TimeShift recording
     case hdrSwitch = 63             // Observed in resolution SET type list
     case iLogSwitch = 72            // GET only
     case colorRecovery = 73         // Accepted but not stored on v1.0.288

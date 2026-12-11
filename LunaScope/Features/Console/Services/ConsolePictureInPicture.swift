@@ -18,11 +18,13 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
     /// 画中画释放 AVAudioSession 后回调，供连拍/录像保活立刻抢回。
     @ObservationIgnored var onAudioSessionReleased: (() -> Void)?
     @ObservationIgnored private let layer = AVSampleBufferDisplayLayer()
+    @ObservationIgnored private let synchronizer = AVSampleBufferRenderSynchronizer()
+    @ObservationIgnored private var receiver: AVSampleBufferVideoRenderer.Receiver?
     @ObservationIgnored private lazy var frameRotation = PictureInPictureFrameRotation()
     @ObservationIgnored private var format: CMVideoFormatDescription?
     @ObservationIgnored private var rotationDegrees = 0
-    @ObservationIgnored private var frameGeneration = 0
-    @ObservationIgnored private var rotatingFrame = false
+    @ObservationIgnored private var frameTask: Task<Void, Never>?
+    @ObservationIgnored private var flushTask: Task<Void, Never>?
     @ObservationIgnored private var hasFrame = false
     @ObservationIgnored private var controller: AVPictureInPictureController?
     @ObservationIgnored private var possibleObservation: NSKeyValueObservation?
@@ -45,15 +47,9 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
 
         guard controller == nil else { return }
         layer.videoGravity = .resizeAspect
-        if layer.controlTimebase == nil {
-            var timebase: CMTimebase?
-            if CMTimebaseCreateWithSourceClock(allocator: kCFAllocatorDefault, sourceClock: CMClockGetHostTimeClock(),
-                                               timebaseOut: &timebase) == noErr, let timebase {
-                CMTimebaseSetTime(timebase, time: .zero)
-                CMTimebaseSetRate(timebase, rate: 1)
-                layer.controlTimebase = timebase
-            }
-        }
+        synchronizer.delaysRateChangeUntilHasSufficientMediaData = false
+        receiver = synchronizer.sampleBufferReceiver(adding: layer.sampleBufferRenderer)
+        synchronizer.setRate(1, time: .zero)
         let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: self)
         let controller = AVPictureInPictureController(contentSource: source)
         self.controller = controller
@@ -69,72 +65,78 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
     func updateRotation(_ degrees: Int) {
         guard rotationDegrees != degrees else { return }
         rotationDegrees = degrees
-        frameGeneration += 1
+        frameTask?.cancel()
         hasFrame = false
     }
 
     func resetFrames() {
-        frameGeneration += 1
+        frameTask?.cancel()
         hasFrame = false
-        guard format != nil else { return }
+        guard format != nil, let receiver, flushTask == nil else { return }
         format = nil
-        layer.flushAndRemoveImage()
+        flushTask = Task { [weak self] in
+            await receiver.flush(removingDisplayedImage: true)
+            self?.flushTask = nil
+        }
     }
 
     func submit(_ buffer: CVPixelBuffer) {
-        guard (isActive || isTransitioning), !isPaused else { return }
-        let renderer = layer.sampleBufferRenderer
-        if renderer.requiresFlushToResumeDecoding || renderer.status == .failed {
-            renderer.flush()
-            hasFrame = false
-        }
-        guard renderer.isReadyForMoreMediaData else { return }
-        guard rotationDegrees != 0 else {
-            enqueue(buffer)
-            return
-        }
+        guard (isActive || isTransitioning), !isPaused, frameTask == nil, flushTask == nil,
+              let receiver else { return }
 
-        // 至多旋转一帧，渲染来不及时丢掉新帧，保持浮窗低延迟。
-        guard !rotatingFrame else { return }
-        rotatingFrame = true
+        // 旋转和等待接收器共用一个在途帧，避免实时取景帧在画中画里积压。
         let frame = PictureInPictureFrame(buffer: buffer)
         let degrees = rotationDegrees
-        let generation = frameGeneration
-        Task { [weak self, frameRotation] in
-            let rotated = await frameRotation.rotate(frame, degrees: degrees)
-            guard let self else { return }
-            rotatingFrame = false
-            guard frameGeneration == generation, !isPaused, let rotated else { return }
-            enqueue(rotated.buffer)
+        frameTask = Task { [weak self, frameRotation] in
+            defer { self?.frameTask = nil }
+            let prepared = degrees == 0 ? frame : await frameRotation.rotate(frame, degrees: degrees)
+            guard !Task.isCancelled, let prepared, let self,
+                  let sample = makeSample(prepared.buffer, receiver: receiver) else { return }
+            do {
+                let result = try await receiver.enqueue(sample)
+                guard !Task.isCancelled else { return }
+                switch result {
+                case .enqueued, .enqueuedWithDecodeFailures:
+                    hasFrame = true
+                    startWhenPossible()
+                case .cancelledDueToFlushRequiredToResume, .cancelledDueToError:
+                    receiver.flush()
+                    hasFrame = false
+                case .cancelledDueToFlush:
+                    break
+                @unknown default:
+                    break
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                AppLog.error(error, context: "console.preview.pip.enqueue")
+            }
         }
     }
 
-    private func enqueue(_ buffer: CVPixelBuffer) {
-        let renderer = layer.sampleBufferRenderer
-        guard renderer.isReadyForMoreMediaData, let timebase = layer.controlTimebase else { return }
+    private func makeSample(_ buffer: CVPixelBuffer, receiver: AVSampleBufferVideoRenderer.Receiver)
+        -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent>? {
         if format.map({ CMVideoFormatDescriptionMatchesImageBuffer($0, imageBuffer: buffer) }) != true {
             var next: CMVideoFormatDescription?
             guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer,
                                                                formatDescriptionOut: &next) == noErr,
-                  let next else { return }
+                  let next else { return nil }
             if let format {
                 let previous = CMVideoFormatDescriptionGetDimensions(format)
                 let current = CMVideoFormatDescriptionGetDimensions(next)
-                if previous.width != current.width || previous.height != current.height { renderer.flush() }
+                if previous.width != current.width || previous.height != current.height { receiver.flush() }
             }
             format = next
         }
-        guard let format else { return }
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTimebaseGetTime(timebase),
+        guard let format else { return nil }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: synchronizer.currentTime(),
                                         decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: buffer, formatDescription: format,
-                                                      sampleTiming: &timing, sampleBufferOut: &sample) == noErr,
-              let sample else { return }
-        renderer.enqueue(sample)
-        guard renderer.status != .failed else { return }
-        hasFrame = true
-        startWhenPossible()
+                                                       sampleTiming: &timing, sampleBufferOut: &sample) == noErr,
+              let sample else { return nil }
+        return CMReadySampleBuffer(unsafeBuffer: sample)
     }
 
     func toggle() {
@@ -156,6 +158,7 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
         isTransitioning = true
         waitingForAvailability = true
         controller?.invalidatePlaybackState()
+        synchronizer.rate = 1
         onStartRequested?()
         startupTimeout = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
@@ -225,7 +228,12 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
         let paused = !playing
         guard isPaused != paused else { return }
         isPaused = paused
-        if playing { onResume?() }
+        if playing {
+            synchronizer.rate = 1
+            onResume?()
+        } else {
+            frameTask?.cancel()
+        }
         controller.invalidatePlaybackState()
     }
 

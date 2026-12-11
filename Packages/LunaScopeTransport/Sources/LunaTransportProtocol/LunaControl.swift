@@ -470,6 +470,16 @@ extension LunaProtocol {
     public static let darkEISStatusRequest = LunaRequest(
         command: .darkEISStatus, body: Data(), requiresEncryption: false)
 
+    /// Luna's Timelapse interval write leaves the duration unchanged (UInt32.max).
+    public static func setTimelapseInterval(milliseconds: UInt32) throws -> LunaRequest {
+        guard milliseconds > 0 else { throw LunaProtocolError.malformedProtobuf }
+        let options = try ProtoMessage.integer(field: 1, value: UInt64(UInt32.max))
+            + ProtoMessage.integer(field: 2, value: UInt64(milliseconds))
+        let body = try ProtoMessage.blob(field: 1, value: options)
+            + ProtoMessage.integer(field: 2, value: 1)
+        return LunaRequest(command: .setTimelapseOptions, body: body, requiresEncryption: false)
+    }
+
     /// Observed: `GetTimelapseOptions` mode 1.
     public static let timelapseOptionsRequest = LunaRequest(
         command: .getTimelapseOptions, body: Data([8, 1]), requiresEncryption: false)

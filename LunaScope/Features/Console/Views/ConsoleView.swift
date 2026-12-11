@@ -222,7 +222,9 @@ struct ConsoleView: View {
         /// 拍照键比开始键更宽，两者并排且不压到摇杆。
         static let shutterWidth: CGFloat = 108
         static let shutterHeight: CGFloat = 76
-        static let continuousWidth: CGFloat = 72
+        static let shutterAccessoryWidth: CGFloat = 72
+        static let timeShiftSpeedDiameter: CGFloat = 48
+        static let timeShiftSpeedSpacing: CGFloat = 6
         /// 取景右上角全屏 / 画中画按钮，略小于其他操作钮。
         static let previewControlSize: CGFloat = 32
         static let minimumExpandedHeight: CGFloat = 300
@@ -624,14 +626,14 @@ struct ConsoleView: View {
                 if compact {
                     VStack(alignment: .trailing, spacing: Layout.spacing) {
                         if showsGimbal { joystick.frame(maxWidth: .infinity, alignment: .leading) }
-                        shutterCluster
+                        shutterCluster()
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 } else {
                     HStack(alignment: .center, spacing: Layout.spacing) {
                         if showsGimbal { joystick }
                         Spacer(minLength: Layout.spacing)
-                        shutterCluster
+                        shutterCluster()
                     }
                 }
                 if showsGimbal {
@@ -662,11 +664,15 @@ struct ConsoleView: View {
             .accessibilityIdentifier("console.gimbal.pad")
     }
 
-    /// 连续拍摄的开始/停止键，固定在拍照键左侧。
-    private var shutterCluster: some View {
-        HStack(spacing: Layout.spacing) {
-            if camera.continuousPhoto {
+    /// 根据拍摄模式在快门键左侧放置对应的控制键。
+    private func shutterCluster(includesContinuous: Bool = true) -> some View {
+        let showsContinuous = includesContinuous && camera.continuousPhoto
+        let showsTimeShiftSpeed = !showsContinuous && camera.showsTimeShiftSpeedControl
+        return HStack(alignment: .center, spacing: showsTimeShiftSpeed ? Layout.timeShiftSpeedSpacing : Layout.spacing) {
+            if showsContinuous {
                 continuousStartButton
+            } else if showsTimeShiftSpeed {
+                timeShiftSpeedButton
             }
             shutterButton
         }
@@ -686,9 +692,28 @@ struct ConsoleView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .buttonStyle(.plain)
-        .frame(width: Layout.continuousWidth, height: Layout.shutterHeight)
+        .frame(width: Layout.shutterAccessoryWidth, height: Layout.shutterHeight)
         .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .accessibilityIdentifier("console.capture.continuous")
+    }
+
+    private var timeShiftSpeedButton: some View {
+        let normalSpeed = camera.timeShiftNormalSpeed
+        let speed: LocalizedStringKey = normalSpeed ? "console.lapse.normalSpeed" : "console.lapse.autoSpeed"
+        return Button(action: camera.toggleTimeShiftSpeed) {
+            Text(verbatim: normalSpeed ? "1x" : "Auto")
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(normalSpeed ? Palette.accent : Color.white)
+                .frame(width: Layout.timeShiftSpeedDiameter, height: Layout.timeShiftSpeedDiameter)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!camera.canToggleTimeShiftSpeed)
+        .accessibilityLabel("console.lapse.speed")
+        .accessibilityValue(Text(speed))
+        .accessibilityIdentifier("console.capture.timeShiftSpeed")
     }
 
     private var shutterButton: some View {
@@ -726,13 +751,16 @@ struct ConsoleView: View {
 
     /// 顶部配置栏槽位。手动面板里已有的项不再排到外面；全景没有手动面板，对焦留在这里。
     private enum ParameterSlot: Hashable {
-        case mode, interval, format(ConsoleFormatControl), exposure, focus, parameterSaves
+        case mode, interval, format(ConsoleFormatControl), lapse(ConsoleLapseControl), exposure, focus, parameterSaves
     }
 
     private var parameterSlots: [ParameterSlot] {
         var slots: [ParameterSlot] = [.mode]
         if camera.continuousPhoto { slots.append(.interval) }
         slots.append(contentsOf: ConsoleFormatControl.available(for: camera).map(ParameterSlot.format))
+        if let mode = camera.shootingMode {
+            slots.append(contentsOf: ConsoleLapseControl.available(in: mode).map(ParameterSlot.lapse))
+        }
         if camera.shootingMode == .pano {
             if !camera.focusChoices.isEmpty { slots.append(.focus) }
         } else {
@@ -747,8 +775,12 @@ struct ConsoleView: View {
         if width < Layout.compactSidebarWidth || typeSize.isAccessibilitySize { return true }
         let showsGimbal = camera.cameraProfile?.gimbalChoices.isEmpty != true
         var row = Layout.shutterWidth
-        if camera.continuousPhoto { row += Layout.spacing + Layout.continuousWidth }
-        if showsGimbal { row += Layout.spacing + Layout.joystick }
+        if camera.continuousPhoto {
+            row += Layout.spacing + Layout.shutterAccessoryWidth
+        } else if camera.shootingMode == .timeShift {
+            row += Layout.timeShiftSpeedSpacing + Layout.timeShiftSpeedDiameter
+        }
+        row += showsGimbal ? Layout.joystick + 3 * Layout.spacing : 2 * Layout.spacing
         return row + Layout.panelInset * 2 > width
     }
 
@@ -795,11 +827,27 @@ struct ConsoleView: View {
         case .mode: shootingModeMenu
         case .interval: continuousIntervalMenu
         case .format(let control): ConsoleFormatControls(camera: camera, control: control)
+        case .lapse(let control): lapseMenu(control)
         case .exposure:
-            ConsoleExposureControls(camera: camera) { shutterButton.disabled(shootingPanelDisabled) }
+            ConsoleExposureControls(camera: camera) { shutterCluster(includesContinuous: false).disabled(shootingPanelDisabled) }
         case .focus: focusMenu
         case .parameterSaves: parameterSavesEntry
         }
+    }
+
+    private func lapseMenu(_ control: ConsoleLapseControl) -> some View {
+        let current = camera.parameters?[keyPath: control.field]
+        return ConsoleChoiceMenu(
+            title: LocalizedStringKey(control.title.key),
+            value: current.map(control.label),
+            identifier: "console.lapse.\(control.rawValue)",
+            enabled: camera.canEditShootingSettings,
+            camera: camera,
+            options: control.choices.map { .init(value: $0, title: control.label($0), selected: current == $0) },
+            extraAction: current == nil ? .init(title: String(localized: "common.retry"), perform: camera.retryLapseSettings) : nil,
+            select: { camera.setLapseSetting(control, value: $0) }
+        )
+        .equatable()
     }
 
     /// 参数保存入口，样式与顶部配置项一致。
@@ -831,15 +879,24 @@ struct ConsoleView: View {
     }
 
     private var continuousIntervalMenu: some View {
-        ContinuousIntervalMenu(
-            interval: camera.continuousInterval,
+        let interval = camera.continuousInterval
+        return ConsoleChoiceMenu(
+            title: "console.interval.title",
+            value: interval.summaryLabel,
+            identifier: "console.interval.menu",
             enabled: camera.canEditShootingSettings || camera.continuousShooting,
-            setPreset: { camera.setContinuousInterval(ConsoleShootInterval(selection: .preset($0))) },
-            showCustom: {
+            camera: camera,
+            options: ConsoleShootInterval.presets.map { seconds in
+                let choice = ConsoleShootInterval(selection: .preset(seconds))
+                return .init(value: seconds, title: choice.summaryLabel,
+                             selected: !interval.isCustom && abs(interval.seconds - seconds) < 0.001)
+            },
+            extraAction: .init(title: String(localized: "console.interval.custom"), selected: interval.isCustom) {
                 customIntervalDraft = ""
                 customIntervalUnit = .seconds
                 showsCustomInterval = true
-            }
+            },
+            select: { camera.setContinuousInterval(ConsoleShootInterval(selection: .preset($0))) }
         )
         .equatable()
     }
@@ -984,60 +1041,16 @@ struct ConsoleView: View {
     private var focusMenu: some View {
         let current = camera.currentFocusChoice
         let choices = camera.focusChoices
-        return Menu {
-            ForEach(choices, id: \.rawValue) { focus in
-                Button { camera.setNativeFocus(focus) } label: {
-                    if current == focus { Label(focus.label, systemImage: "checkmark") }
-                    else { Text(focus.label) }
-                }
-            }
-        } label: {
-            ConsoleMenuLabel(title: "console.settings.focus", value: current?.label)
-        }
-        .consoleMenu(camera.canEditShootingSettings && camera.parameters?.autofocus != nil && !choices.isEmpty)
-        .accessibilityIdentifier("console.settings.focus")
-    }
-
-}
-
-/// 只有当前项带勾。未选项不能放 checkmark 图标，系统菜单会把它画成已选。
-@ViewBuilder
-private func menuChoice(_ title: String, selected: Bool) -> some View {
-    if selected {
-        Label(title, systemImage: "checkmark")
-    } else {
-        Text(title)
-    }
-}
-
-/// 拍摄间隔菜单。只在当前间隔或能否编辑变化时重绘。
-private struct ContinuousIntervalMenu: View, Equatable {
-    let interval: ConsoleShootInterval
-    let enabled: Bool
-    let setPreset: (TimeInterval) -> Void
-    let showCustom: () -> Void
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.interval == rhs.interval && lhs.enabled == rhs.enabled
-    }
-
-    var body: some View {
-        Menu {
-            ForEach(ConsoleShootInterval.presets, id: \.self) { seconds in
-                let choice = ConsoleShootInterval(selection: .preset(seconds))
-                Button { setPreset(seconds) } label: {
-                    menuChoice(choice.summaryLabel,
-                               selected: !interval.isCustom && abs(interval.seconds - seconds) < 0.001)
-                }
-            }
-            Button(action: showCustom) {
-                menuChoice(String(localized: "console.interval.custom"), selected: interval.isCustom)
-            }
-        } label: {
-            ConsoleMenuLabel(title: "console.interval.title", value: interval.summaryLabel)
-        }
-        .consoleMenu(enabled)
-        .accessibilityIdentifier("console.interval.menu")
+        return ConsoleChoiceMenu(
+            title: "console.settings.focus",
+            value: current?.label,
+            identifier: "console.settings.focus",
+            enabled: camera.canEditShootingSettings && camera.parameters?.autofocus != nil && !choices.isEmpty,
+            camera: camera,
+            options: choices.map { .init(value: $0, title: $0.label, selected: current == $0) },
+            select: camera.setNativeFocus
+        )
+        .equatable()
     }
 }
 
@@ -1128,8 +1141,7 @@ private struct GimbalModeMenu: View, Equatable {
                 .background(Palette.field, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }
-        .menuOrder(.fixed)
-        .disabled(!enabled)
+        .consoleMenu(enabled, keepsOpen: false)
         .accessibilityLabel("console.gimbal.mode")
         .accessibilityValue(Text(current?.label ?? "—"))
         .accessibilityIdentifier("console.gimbal.mode.menu")
@@ -1182,8 +1194,7 @@ private struct GimbalPositionMenu: View, Equatable {
                 .background(Palette.field, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }
-        .menuOrder(.fixed)
-        .disabled(!enabled)
+        .consoleMenu(enabled, keepsOpen: false)
         .accessibilityIdentifier("console.gimbal.position")
     }
 }

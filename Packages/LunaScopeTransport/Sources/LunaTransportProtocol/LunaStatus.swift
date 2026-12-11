@@ -81,6 +81,8 @@ public struct LunaPhotographySettings: Equatable, Sendable {
     public var flowStateLevel: UInt64?          // 43: Source-backed (requested, omitted)
     public var faceMetering: Bool?              // 46: true Face Priority, false Matrix
     public var zoom: Double?                    // 53: Observed 1.0
+    public var maxRecordTime: UInt64?          // 54: Recording duration in seconds
+    public var timeShiftNormalSpeed: Bool?     // 57: false uses automatic acceleration
     public var iLog: Bool?                      // 72: Observed false
     public var colorRecovery: Bool?             // 73: always omitted on v1.0.288
     public var gimbal: LunaGimbalOptions?       // 91: Observed
@@ -109,6 +111,7 @@ public struct LunaPhotographySettings: Equatable, Sendable {
         // Proto3 omits zero and false even when the response lists those options.
         exposureBiasTenths = types.contains(7) ? 0 : nil
         faceMetering = types.contains(46) ? false : nil
+        timeShiftNormalSpeed = types.contains(57) ? false : nil
         // 锐度和呼吸补偿的 0 是有效档，proto3 省略时按 0。
         sharpness = types.contains(6) ? 0 : nil
         breathingCompensation = types.contains(101) ? 0 : nil
@@ -134,6 +137,8 @@ public struct LunaPhotographySettings: Equatable, Sendable {
         flowStateLevel = try u(43)
         faceMetering = try b(46) ?? faceMetering
         zoom = o.fields.contains { $0.number == 53 } ? try o.double(53) : nil
+        maxRecordTime = try u(54) ?? (types.contains(54) ? 0 : nil)
+        timeShiftNormalSpeed = try b(57) ?? timeShiftNormalSpeed
         iLog = try b(72)
         colorRecovery = try b(73)
         if let data = try o.optionalBytes(91) {

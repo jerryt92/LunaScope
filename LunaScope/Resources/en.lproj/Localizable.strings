@@ -692,3 +692,11 @@
 
 
 "tab.settings" = "Settings";
+
+"console.lapse.speed" = "TimeShift speed";
+"console.lapse.normalSpeed" = "1× speed";
+"console.lapse.autoSpeed" = "Auto";
+"console.lapse.switchedToNormal" = "Switched to 1x speed";
+"console.lapse.switchedToAuto" = "Switched to Auto";
+"console.lapse.duration" = "Shoot length";
+"console.lapse.untilStopped" = "Until stopped";
