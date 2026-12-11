@@ -10,6 +10,7 @@ import UIKit
 struct ConsoleView: View {
     let camera: CameraController
     let openConnection: () -> Void
+    var trajectory = false
     @State private var fullScreen = false
     @State private var fullScreenControlsVisible = true
     @GestureState private var isAdjustingZoom = false
@@ -37,7 +38,9 @@ struct ConsoleView: View {
             let windowHeight = geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
             let landscape = verticalSizeClass == .compact || geometry.size.width > windowHeight
             Group {
-                if fullScreen {
+                if trajectory {
+                    trajectoryLayout(in: geometry.size, landscape: landscape)
+                } else if fullScreen {
                     // 含安全区整屏尺寸，横竖都铺满，不为底部退出栏留空。
                     let fullSize = CGSize(
                         width: geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing,
@@ -50,9 +53,9 @@ struct ConsoleView: View {
                         .padding(Layout.spacing)
                 }
             }
-            .toolbarVisibility(.hidden, for: .navigationBar)
+            .toolbarVisibility(trajectory ? .automatic : .hidden, for: .navigationBar)
         }
-        .toolbarVisibility(fullScreen ? .hidden : .automatic, for: .tabBar)
+        .toolbarVisibility(fullScreen || trajectory ? .hidden : .automatic, for: .tabBar)
         .statusBarHidden(fullScreen)
         .persistentSystemOverlays(fullScreen && !fullScreenControlsVisible ? .hidden : .automatic)
         .foregroundStyle(.white)
@@ -135,6 +138,56 @@ struct ConsoleView: View {
             return
         }
         camera.setContinuousInterval(ConsoleShootInterval(selection: selection))
+    }
+
+    private func trajectoryLayout(in size: CGSize, landscape: Bool) -> some View {
+        let width = max(1, size.width - 2 * Layout.spacing)
+        let viewfinderHeight = min(width * 0.75, max(88, size.height * (landscape ? 0.46 : 0.47)))
+        let layout = landscape ? AnyLayout(HStackLayout(spacing: Layout.spacing))
+            : AnyLayout(VStackLayout(spacing: Layout.spacing))
+        return VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: Layout.spacing) {
+                    if camera.connected {
+                        if camera.shootingMode == .photo {
+                            parametersPanel(width: width)
+                        } else {
+                            Button("trajectory.photoSettings") {
+                                Task {
+                                    do { try await camera.prepareTrajectorySettings() }
+                                    catch is CancellationError {}
+                                    catch { camera.showNotice(error.localizedDescription, isError: true) }
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(!camera.canPrepareTrajectory)
+                        }
+                    }
+                    layout {
+                        flexibleViewfinder(maxWidth: width)
+                            .frame(height: viewfinderHeight)
+                        if camera.connected {
+                            HStack(spacing: Layout.spacing) {
+                                joystick
+                                if camera.gimbalSleeping {
+                                    wakeButton
+                                } else {
+                                    gimbalAimButton("console.gimbal.center", icon: "scope", recenter: true)
+                                        .disabled(!camera.canControlTrajectory)
+                                }
+                            }
+                            .disabled(shootingPanelDisabled || camera.continuousShooting)
+                        }
+                    }
+                    if camera.shootingMode == .photo, let limits = camera.zoomLimits, limits.offersChoice {
+                        ConsoleZoomControls(camera: camera, limits: limits, gestureActive: $isAdjustingZoom)
+                    }
+                }
+                .padding(Layout.spacing)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            TrajectoryTimeline(camera: camera, isAdjustingZoom: isAdjustingZoom)
+        }
     }
 
     private func shootingLayout(in size: CGSize, landscape: Bool) -> some View {
@@ -406,7 +459,7 @@ struct ConsoleView: View {
         }
         .frame(width: size.width, height: size.height)
         .overlay(alignment: .topTrailing) {
-            previewChromeButtons.padding(Layout.padding)
+            if !trajectory { previewChromeButtons.padding(Layout.padding) }
         }
         .overlay(alignment: .topLeading) {
             if !camera.pictureInPicture.isActive && (camera.connected || camera.pictureReady) {
@@ -730,15 +783,15 @@ struct ConsoleView: View {
     }
 
     private var parameterSlots: [ParameterSlot] {
-        var slots: [ParameterSlot] = [.mode]
-        if camera.continuousPhoto { slots.append(.interval) }
+        var slots: [ParameterSlot] = trajectory ? [] : [.mode]
+        if !trajectory, camera.continuousPhoto { slots.append(.interval) }
         slots.append(contentsOf: ConsoleFormatControl.available(for: camera).map(ParameterSlot.format))
         if camera.shootingMode == .pano {
             if !camera.focusChoices.isEmpty { slots.append(.focus) }
         } else {
             slots.append(.exposure)
         }
-        slots.append(.parameterSaves)
+        if !trajectory { slots.append(.parameterSaves) }
         return slots
     }
 
@@ -796,7 +849,9 @@ struct ConsoleView: View {
         case .interval: continuousIntervalMenu
         case .format(let control): ConsoleFormatControls(camera: camera, control: control)
         case .exposure:
-            ConsoleExposureControls(camera: camera) { shutterButton.disabled(shootingPanelDisabled) }
+            ConsoleExposureControls(camera: camera) {
+                if !trajectory { shutterButton.disabled(shootingPanelDisabled) }
+            }
         case .focus: focusMenu
         case .parameterSaves: parameterSavesEntry
         }

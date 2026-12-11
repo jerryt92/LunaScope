@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct RootView: View {
-    private enum RootTab: Hashable { case shooting, album, settings }
+    private enum RootTab: Hashable { case features, shooting, album, settings }
     private enum RootSheet: Identifiable {
         case connection, announcement
 
@@ -18,6 +18,11 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $tab) {
+            FeaturesView(camera: camera, openConnection: openConnection)
+                .environment(\.horizontalSizeClass, sizeClass)
+                .tabItem { Label("tab.features", systemImage: "square.grid.2x2") }
+                .tag(RootTab.features)
+
             NavigationStack {
                 ConsoleView(camera: camera, openConnection: openConnection)
             }

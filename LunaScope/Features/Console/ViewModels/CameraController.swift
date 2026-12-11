@@ -1054,6 +1054,12 @@ final class CameraController {
         let photoMode = shootingMode ?? .photo
         try await applyMode(photoMode, through: target)
         try await ensureSelectedParameters(in: photoMode, through: target)
+        try await capturePhotoFrame(in: photoMode, through: target)
+    }
+
+    private func capturePhotoFrame(
+        in photoMode: LunaShootingMode, through target: LunaCameraSession, requireCompletion: Bool = false
+    ) async throws {
         try validate(target)
         let timeout = photoCaptureTimeout()
         let clock = ContinuousClock()
@@ -1081,14 +1087,22 @@ final class CameraController {
         let deadline = clock.now.advanced(by: timeout)
         let idleAfter = clock.now.advanced(by: .seconds(3))
         var sawCapture = false
+        var finished = false
         while clock.now < deadline {
             if capture?.isSettledIdle == false { sawCapture = true }
-            if photoCompletion == true || (clock.now >= idleAfter && capture?.isSettledIdle == true) { break }
+            let idle = capture?.isSettledIdle == true
+            if (photoCompletion == true && (!requireCompletion || idle)) || (clock.now >= idleAfter && idle) {
+                finished = true
+                break
+            }
             try await Task.sleep(for: .milliseconds(250))
             try validate(target)
         }
         // 8201 的非零码在长曝光结束时也会出现，但片子已经写上。只有相机根本没开拍才算失败。
         if photoCompletion == false, !sawCapture { throw ControlError.captureFailed }
+        if requireCompletion, !finished || (photoCompletion != true && !sawCapture) {
+            throw ControlError.captureFailed
+        }
     }
 
     func toggleRecording() {
@@ -2653,6 +2667,166 @@ enum ControlError: LocalizedError {
         case .gimbalFlipState: String(localized: "console.error.gimbalFlipState")
         case .modeChanged: String(localized: "console.error.modeChanged")
         case .gimbalAsleep: String(localized: "console.error.gimbalAsleep")
+        }
+    }
+}
+
+extension CameraController {
+    var canPrepareTrajectory: Bool {
+        canChangeMode && !continuousShooting && cameraProfile?.captureModes.contains(.photo) == true
+    }
+
+    var canControlTrajectory: Bool { canRememberGimbal && !continuousShooting }
+
+    func prepareTrajectorySettings() async throws {
+        guard canPrepareTrajectory else { throw ControlError.cameraBusy }
+        try await withTrajectoryControl { target in
+            try await prepareTrajectoryPhoto(through: target)
+        }
+    }
+
+    func readTrajectoryPoint() async throws -> ConsoleGimbalPosition {
+        guard canControlTrajectory, let cameraID = selectedCamera?.id else { throw ControlError.gimbalPosition }
+        return try await withTrajectoryControl { target in
+            try await stopSubjectTracking(through: target)
+            let angles = try await gimbalCommands(through: target).readPosition(cameraID: cameraID)
+            guard let position = ConsoleGimbalPosition(cameraID: cameraID, yaw: angles.yaw, pitch: angles.pitch,
+                                                       isFlipped: gimbalIsFlipped) else {
+                throw ControlError.gimbalPosition
+            }
+            return position
+        }
+    }
+
+    func goToTrajectoryPoint(_ position: ConsoleGimbalPosition) async throws {
+        guard canControlTrajectory else { throw ControlError.gimbalPosition }
+        try await withTrajectoryControl { target in
+            try await stopSubjectTracking(through: target)
+            try await moveToTrajectoryPosition(position, through: target, precise: false)
+        }
+    }
+
+    func runTrajectory(
+        _ plan: TrajectoryPlan, preview: Bool, shouldStop: () -> Bool,
+        progress: (_ pointIndex: Int, _ completedFrames: Int) -> Void
+    ) async throws {
+        guard canControlTrajectory, preview || canPrepareTrajectory, plan.points.count >= 2,
+              plan.matches(cameraID: selectedCamera?.id), let first = plan.points.first else {
+            throw ControlError.settingUnavailable
+        }
+        try await withTrajectoryControl { target in
+            let flip = first.position.isFlipped ?? false
+            guard plan.points.allSatisfy({ ($0.position.isFlipped ?? false) == flip }),
+                  gimbalIsFlipped.map({ $0 == flip }) ?? true else { throw ControlError.gimbalFlipState }
+
+            @MainActor func checkRunning() throws {
+                if shouldStop() { throw CancellationError() }
+                try validate(target)
+                guard !reconnecting, !restartingPreview else { throw ControlError.captureFailed }
+            }
+
+            try await stopSubjectTracking(through: target)
+            if !preview {
+                try await prepareTrajectoryPhoto(through: target)
+                if let shutter = parameters?.exposure?.shutter, shutter >= Double(plan.interval) {
+                    throw TrajectoryError.intervalTooShort
+                }
+            }
+
+            let clock = ContinuousClock()
+            var nextShot = clock.now
+            var completed = 0
+            @MainActor func shoot(at position: ConsoleGimbalPosition, point index: Int) async throws {
+                try checkRunning()
+                try await moveToTrajectoryPosition(position, through: target, precise: true)
+                while clock.now < nextShot {
+                    try checkRunning()
+                    try await clock.sleep(until: min(nextShot, clock.now.advanced(by: .milliseconds(200))))
+                }
+                try checkRunning()
+                guard reportedMode == .photo else { throw ControlError.modeChanged }
+                nextShot = clock.now.advanced(by: .seconds(plan.interval))
+                try await capturePhotoFrame(in: .photo, through: target, requireCompletion: true)
+                completed += 1
+                progress(index, completed)
+            }
+
+            try checkRunning()
+            progress(0, 0)
+            if preview {
+                try await moveToTrajectoryPosition(first.position, through: target, precise: false)
+            } else {
+                try await shoot(at: first.position, point: 0)
+            }
+
+            for (offset, segmentSteps) in plan.segmentSteps.enumerated() {
+                let index = offset + 1
+                let previous = plan.points[index - 1]
+                let point = plan.points[index]
+                progress(index, completed)
+                let steps = preview ? 4 : segmentSteps
+                for step in 1...steps {
+                    try checkRunning()
+                    let position = try TrajectoryPlan.position(from: previous.position, to: point.position,
+                                                               fraction: Double(step) / Double(steps))
+                    if preview {
+                        try await moveToTrajectoryPosition(position, through: target, precise: false)
+                    } else {
+                        try await shoot(at: position, point: index)
+                    }
+                }
+            }
+        }
+    }
+
+    private func withTrajectoryControl<Value>(_ work: (LunaCameraSession) async throws -> Value) async throws -> Value {
+        guard canChangeMode, let target = session else { throw ControlError.cameraBusy }
+        releaseGimbal()
+        busy = true
+        defer {
+            if session === target {
+                busy = false
+                startSettingWrites()
+            }
+        }
+        do {
+            return try await work(target)
+        } catch is CancellationError where session !== target || !connected || reconnecting {
+            throw TrajectoryError.connectionLost
+        }
+    }
+
+    private func prepareTrajectoryPhoto(through target: LunaCameraSession) async throws {
+        try await applyMode(.photo, through: target)
+        selectedMode = .photo
+        try await ensureSelectedParameters(in: .photo, through: target)
+    }
+
+    private func moveToTrajectoryPosition(
+        _ position: ConsoleGimbalPosition, through target: LunaCameraSession, precise: Bool
+    ) async throws {
+        try validate(target)
+        guard position.cameraID == selectedCamera?.id else { throw ControlError.gimbalPosition }
+        var commands = gimbalCommands(through: target)
+        commands.atAxisLimit = { self.gimbalWasAtLimit }
+        let result = try await commands.restore(position, currentFlip: gimbalIsFlipped, travelLimit: .seconds(30),
+                                                exact: precise, requiredTolerance: precise ? 0.15 : nil)
+        switch result {
+        case .arrived: break
+        case .flipMismatch: throw ControlError.gimbalFlipState
+        case .axisLimit: throw TrajectoryError.axisLimit
+        }
+    }
+}
+
+private enum TrajectoryError: LocalizedError {
+    case connectionLost, axisLimit, intervalTooShort
+
+    var errorDescription: String? {
+        switch self {
+        case .connectionLost: String(localized: "trajectory.connectionLost")
+        case .axisLimit: String(localized: "console.notice.gimbalLimit")
+        case .intervalTooShort: String(localized: "trajectory.intervalTooShort")
         }
     }
 }

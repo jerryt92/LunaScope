@@ -688,7 +688,41 @@
 
 "settings.news.title" = "查看声明";
 
+"features.trajectoryDelay.detail" = "设置云台轨迹，按固定间隔拍摄";
+
+"features.trajectoryDelay.title" = "轨迹延时";
+
+"tab.features" = "功能";
+
 "tab.album" = "相册";
 
 
 "tab.settings" = "设置";
+"trajectory.photoSettings" = "准备拍照参数";
+"trajectory.point.add" = "添加关键点";
+"trajectory.point.actions" = "关键点";
+"trajectory.point.go" = "转到此点";
+"trajectory.point.update" = "使用当前位置";
+"trajectory.point.delete" = "删除关键点";
+"trajectory.point.number %lld" = "关键点 %lld";
+"trajectory.interval %lld" = "每 %lld 秒";
+"trajectory.interval.title" = "拍摄间隔";
+"trajectory.seconds %lld" = "%lld 秒";
+"trajectory.duration" = "拍摄时长（分钟）";
+"trajectory.timing.title" = "拍摄节奏";
+"trajectory.timing.hint" = "时长可设为 1 至 1440 分钟。曝光和云台移动可能延长实际拍摄时间。";
+"trajectory.estimate %@ %lld" = "约 %@ · %lld 张";
+"trajectory.preview" = "预演";
+"trajectory.start" = "开始拍摄";
+"trajectory.stop" = "停止";
+"trajectory.stopping" = "正在停止…";
+"trajectory.preview.progress %lld %lld" = "正在预演关键点 %lld/%lld";
+"trajectory.capture.progress %lld %lld" = "已拍 %lld/%lld 张";
+"trajectory.preview.complete" = "预演完成";
+"trajectory.preview.stopped" = "预演已停止";
+"trajectory.capture.complete %lld" = "拍摄完成 · 已在相机保存 %lld 张";
+"trajectory.capture.stopped %lld" = "已停止 · 完成 %lld 张";
+"trajectory.capture.interrupted %lld %@" = "拍摄中断 · 已完成 %lld 张 · %@";
+"trajectory.connectionLost" = "相机连接中断";
+"trajectory.intervalTooShort" = "请将拍摄间隔设得比快门时间长。";
+"trajectory.otherCamera" = "这些关键点属于另一台相机。";

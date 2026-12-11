@@ -688,7 +688,41 @@
 
 "settings.news.title" = "View Statement";
 
+"features.trajectoryDelay.detail" = "Set up a gimbal path and shoot at a fixed interval";
+
+"features.trajectoryDelay.title" = "Motion Timelapse";
+
+"tab.features" = "Features";
+
 "tab.album" = "Album";
 
 
 "tab.settings" = "Settings";
+"trajectory.photoSettings" = "Prepare photo settings";
+"trajectory.point.add" = "Add keyframe";
+"trajectory.point.actions" = "Keyframe";
+"trajectory.point.go" = "Go to keyframe";
+"trajectory.point.update" = "Use current position";
+"trajectory.point.delete" = "Delete keyframe";
+"trajectory.point.number %lld" = "Keyframe %lld";
+"trajectory.interval %lld" = "Every %lld s";
+"trajectory.interval.title" = "Shooting interval";
+"trajectory.seconds %lld" = "%lld s";
+"trajectory.duration" = "Duration (min)";
+"trajectory.timing.title" = "Shooting timing";
+"trajectory.timing.hint" = "Enter a duration from 1 to 1,440 minutes. Exposure and gimbal movement can extend the actual shooting time.";
+"trajectory.estimate %@ %lld" = "About %@ · %lld photos";
+"trajectory.preview" = "Preview";
+"trajectory.start" = "Start shooting";
+"trajectory.stop" = "Stop";
+"trajectory.stopping" = "Stopping…";
+"trajectory.preview.progress %lld %lld" = "Previewing keyframe %lld of %lld";
+"trajectory.capture.progress %lld %lld" = "%lld of %lld photos";
+"trajectory.preview.complete" = "Preview complete";
+"trajectory.preview.stopped" = "Preview stopped";
+"trajectory.capture.complete %lld" = "Finished · %lld photos on the camera";
+"trajectory.capture.stopped %lld" = "Stopped · %lld photos completed";
+"trajectory.capture.interrupted %lld %@" = "Interrupted after %lld photos · %@";
+"trajectory.connectionLost" = "Camera connection interrupted";
+"trajectory.intervalTooShort" = "Choose an interval longer than the shutter speed.";
+"trajectory.otherCamera" = "These keyframes belong to a different camera.";

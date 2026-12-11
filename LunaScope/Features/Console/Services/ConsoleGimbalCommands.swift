@@ -42,7 +42,7 @@ struct ConsoleGimbalCommands {
     @discardableResult
     func restore(
         _ position: ConsoleGimbalPosition, currentFlip: Bool?, travelLimit: Duration = .seconds(10),
-        exact: Bool = false
+        exact: Bool = false, requiredTolerance: Double? = nil
     ) async throws -> ConsoleGimbalRestoreResult {
         // 没在本会话确认朝向时不比，避免重连后的空记录误报。一旦确认翻转，记忆里没写翻转也视为正向。
         if let currentFlip, (position.isFlipped ?? false) != currentFlip {
@@ -51,7 +51,7 @@ struct ConsoleGimbalCommands {
         try await checkIdle()
         let start = try await waitUntilStill()
         if position.matchesAngles(start) {
-            if exact { try await settleExactly(on: position) }
+            if exact { try await settleExactly(on: position, requiredTolerance: requiredTolerance) }
             return .arrived
         }
 
@@ -66,7 +66,7 @@ struct ConsoleGimbalCommands {
             throw error
         }
         await finishMove(reached: reached)
-        if reached, exact { try await settleExactly(on: position) }
+        if reached, exact { try await settleExactly(on: position, requiredTolerance: requiredTolerance) }
         return reached ? .arrived : .axisLimit
     }
 
@@ -75,7 +75,7 @@ struct ConsoleGimbalCommands {
 
     /// 已经在目标附近时，把目标角度原样再发一次，等相机报完成并停稳。
     /// 普通定位只保证 0.5° 以内。延时摄影每张都差这么一点，成片就是先慢慢偏、偏够了再突然跳回。
-    private func settleExactly(on position: ConsoleGimbalPosition) async throws {
+    private func settleExactly(on position: ConsoleGimbalPosition, requiredTolerance: Double?) async throws {
         let before = try await readAngle()
         let drift = position.deviation(of: before)
         var last = before
@@ -100,7 +100,9 @@ struct ConsoleGimbalCommands {
         let rest = position.deviation(of: last)
         AppLog.event(String(format: "gimbal.return drift=%.3f,%.3f rest=%.3f,%.3f grf=%d",
                             drift.yaw, drift.pitch, rest.yaw, rest.pitch, last.grf))
-        if last.grf != 0 { await finishMove(reached: true) }
+        let reached = requiredTolerance.map { position.matchesAngles(last, tolerance: $0) } ?? true
+        if last.grf != 0 { await finishMove(reached: reached) }
+        if !reached { throw ControlError.gimbalPosition }
     }
 
     private func readAngle() async throws -> LunaGimbalAngle {
