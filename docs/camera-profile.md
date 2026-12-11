@@ -49,7 +49,7 @@ Key 对应 `ConsoleCaptureMode` / `LunaShootingMode`：
 | `video` | 普通视频 |
 | `pureVideo` | 纯净视频 |
 | `slowMotion` | 慢动作 |
-| `timelapse` | 延时 |
+| `timelapse` | 定点延迟 |
 | `timeShift` | 时间推移 |
 | `photo` | 拍照 |
 | `pano` | 云台全景 |
