@@ -49,12 +49,13 @@ final class CameraConnectionLifetime: ObservableObject {
 
     func presentation(in phase: ScenePhase) -> ConnectionActivityCoordinator.Presentation? {
         guard camera.selectedCamera != nil else { return nil }
-        let capturing = camera.recording || camera.continuousShooting
+        let capturing = camera.recording || camera.continuousShooting || camera.trajectoryRecording
         let transferring = camera.transferringMedia
         let status: CameraConnectionActivity.Status
         if camera.connectionDropped { status = .disconnected }
         else if camera.reconnecting { status = .reconnecting }
-        // 录像 / 连拍优先。
+        // 轨迹延时 / 录像 / 连拍优先。
+        else if camera.connected, camera.trajectoryRecording { status = .trajectory }
         else if camera.connected, camera.recording { status = .recording }
         else if camera.connected, camera.continuousShooting { status = .continuous }
         // 已连通时保持 connected：后台/前台探活不再切到 background、verifying，避免「连接中/已连接」反复跳。
@@ -79,12 +80,14 @@ final class CameraConnectionLifetime: ObservableObject {
     func present(_ presentation: ConnectionActivityCoordinator.Presentation?) {
         activity.submit(presentation)
         syncCaptureKeepAlive()
-        let capturing = presentation?.status == .recording || presentation?.status == .continuous
+        let capturing = presentation?.status == .recording
+            || presentation?.status == .continuous
+            || presentation?.status == .trajectory
         let transferring = camera.transferringMedia && leftForeground
         switch presentation?.status {
         case nil, .disconnected:
             backgroundWindow.end()
-        case .recording, .continuous:
+        case .recording, .continuous, .trajectory:
             // 辅助保活：音频会话才是主通道，后台任务作短时兜底。
             backgroundWindow.begin(keepAlive: true)
         case .connecting, .connected, .background, .verifying, .reconnecting:
@@ -101,7 +104,7 @@ final class CameraConnectionLifetime: ObservableObject {
 
     private func extendBackgroundConnection() {
         guard camera.selectedCamera != nil, !camera.connectionDropped else { return }
-        let sustain = camera.recording || camera.continuousShooting || camera.transferringMedia
+        let sustain = camera.recording || camera.continuousShooting || camera.trajectoryRecording || camera.transferringMedia
         backgroundWindow.begin(keepAlive: sustain)
         syncCaptureKeepAlive()
     }
@@ -109,7 +112,7 @@ final class CameraConnectionLifetime: ObservableObject {
     private func syncCaptureKeepAlive() {
         // 前台传输不播静音；进入后台后才用音频会话把下载撑住。
         captureKeepAlive.sync(
-            captureActive: camera.recording || camera.continuousShooting
+            captureActive: camera.recording || camera.continuousShooting || camera.trajectoryRecording
                 || (camera.transferringMedia && leftForeground),
             pipActive: camera.pictureInPicture.isActive
         )

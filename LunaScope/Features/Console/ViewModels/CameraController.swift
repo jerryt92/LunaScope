@@ -226,6 +226,12 @@ final class CameraController {
     /// App 侧连续拍摄：底层仍用单张照片模式。
     private(set) var continuousPhoto = false
     private(set) var continuousShooting = false
+    /// 轨迹延时预演或录制进行中；锁定控制台操作但不常驻「正在处理」遮罩。
+    private(set) var trajectoryActive = false
+    /// 轨迹延时正式拍摄进行中（不含预演），用于实时活动与后台保活。
+    private(set) var trajectoryRecording = false
+    /// 当前是否正停留在轨迹延时页面，用于画中画恢复时保留所在页。
+    @ObservationIgnored var isTrajectoryPresented = false
     var continuousInterval = ConsoleShootInterval()
     /// 连续拍摄时每张之前先回到开拍角度。默认打开，只记开关，不记角度。
     private(set) var continuousGimbalReturn = true
@@ -331,7 +337,7 @@ final class CameraController {
     var connected: Bool { phase == .streaming }
     private var canWriteSettings: Bool {
         connected && cameraProfile != nil && snapshot?.connection == .ready && !reconnecting && !busy
-            && !restartingPreview && !verifyingConnection && albumControlOwner == nil
+            && !trajectoryActive && !restartingPreview && !verifyingConnection && albumControlOwner == nil
     }
     var hasPendingSettings: Bool { !settingWrites.isEmpty }
     /// 命令进行时的统一提示。拍照不使用文案。
@@ -574,6 +580,8 @@ final class CameraController {
         lastKeyframeRequest = .distantPast
         lastCaptureReportAt = .distantPast
         busy = false
+        trajectoryActive = false
+        trajectoryRecording = false
         shutterCommand = false
         queuedShutterPresses = 0
         deletingMedia = false
@@ -623,7 +631,7 @@ final class CameraController {
         if connectionDropped, selectedCamera != nil {
             retryConnection()
         } else if verifyConnection, connected, !reconnecting, foregroundProbe == nil,
-                  !busy, !syncingSettings, !processingCapture, !recording, !continuousShooting,
+                  !busy, !trajectoryActive, !syncingSettings, !processingCapture, !recording, !continuousShooting,
                   albumControlOwner == nil,
                   let target = session, let camera = selectedCamera {
             let id = UUID()
@@ -2201,7 +2209,7 @@ final class CameraController {
 
     /// 拍摄视图内收到休眠通知时自动唤醒，相册操作期间不打断。
     private func scheduleAutoWake() {
-        guard supportsGimbal, connected, albumControlOwner == nil, !busy, !processingCapture, autoWakeTask == nil else { return }
+        guard supportsGimbal, connected, albumControlOwner == nil, !busy, !trajectoryActive, !processingCapture, autoWakeTask == nil else { return }
         let token = attempt
         autoWakeTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
@@ -2766,18 +2774,30 @@ enum ControlError: LocalizedError {
     }
 }
 
-extension CameraController {
-    var canPrepareTrajectory: Bool {
-        canChangeMode && !continuousShooting && cameraProfile?.captureModes.contains(.photo) == true
+struct TrajectoryProgress: Equatable {
+    enum Phase: Equatable {
+        case movingToStart
+        case previewing(pointIndex: Int)
+        case recording(segmentIndex: Int, segmentProgress: Double, elapsed: TimeInterval, total: TimeInterval)
+        case stopping
     }
 
-    var canControlTrajectory: Bool { canRememberGimbal && !continuousShooting }
+    let phase: Phase
+}
 
-    func prepareTrajectorySettings() async throws {
-        guard canPrepareTrajectory else { throw ControlError.cameraBusy }
-        try await withTrajectoryControl { target in
-            try await prepareTrajectoryPhoto(through: target)
-        }
+extension CameraController {
+    var canPrepareTrajectory: Bool {
+        canChangeMode && !continuousShooting && !trajectoryActive
+            && cameraProfile?.captureModes.contains(.timelapse) == true
+    }
+
+    var canControlTrajectory: Bool { canRememberGimbal && !continuousShooting && !trajectoryActive }
+
+    var timelapseFramesPerSecond: Double {
+        guard let code = parameters?.format,
+              let video = cameraProfile?.videoFormat(code) ?? LunaVideoResolution(rawValue: code),
+              video.framesPerSecond > 0 else { return 30 }
+        return video.framesPerSecond
     }
 
     func readTrajectoryPoint() async throws -> ConsoleGimbalPosition {
@@ -2803,79 +2823,302 @@ extension CameraController {
 
     func runTrajectory(
         _ plan: TrajectoryPlan, preview: Bool, shouldStop: () -> Bool,
-        progress: (_ pointIndex: Int, _ completedFrames: Int) -> Void
+        progress: (TrajectoryProgress) -> Void
     ) async throws {
         guard canControlTrajectory, preview || canPrepareTrajectory, plan.points.count >= 2,
-              plan.matches(cameraID: selectedCamera?.id), let first = plan.points.first else {
+              plan.totalSeconds > 0, plan.matches(cameraID: selectedCamera?.id),
+              let first = plan.points.first, let target = session else {
             throw ControlError.settingUnavailable
         }
-        try await withTrajectoryControl { target in
-            let flip = first.position.isFlipped ?? false
-            guard plan.points.allSatisfy({ ($0.position.isFlipped ?? false) == flip }),
-                  gimbalIsFlipped.map({ $0 == flip }) ?? true else { throw ControlError.gimbalFlipState }
 
-            @MainActor func checkRunning() throws {
-                if shouldStop() { throw CancellationError() }
-                try validate(target)
-                guard !reconnecting, !restartingPreview else { throw ControlError.captureFailed }
+        let flip = first.position.isFlipped ?? false
+        guard plan.points.allSatisfy({ ($0.position.isFlipped ?? false) == flip }),
+              gimbalIsFlipped.map({ $0 == flip }) ?? true else { throw ControlError.gimbalFlipState }
+
+        releaseGimbal()
+        trajectoryActive = true
+        trajectoryRecording = !preview
+        if !preview { onActivityRelevantChange?() }
+        defer {
+            if session === target {
+                trajectoryActive = false
+                if trajectoryRecording {
+                    trajectoryRecording = false
+                    onActivityRelevantChange?()
+                }
+                startSettingWrites()
             }
+        }
 
+        @MainActor func checkRunning() throws {
+            if shouldStop() { throw CancellationError() }
+            try validate(target)
+            guard !reconnecting, !restartingPreview else { throw TrajectoryError.connectionLost }
+        }
+
+        do {
             try await stopSubjectTracking(through: target)
-            if !preview {
-                try await prepareTrajectoryPhoto(through: target)
-                if let shutter = parameters?.exposure?.shutter, shutter >= Double(plan.interval) {
-                    throw TrajectoryError.intervalTooShort
-                }
-            }
-
-            let clock = ContinuousClock()
-            var nextShot = clock.now
-            var completed = 0
-            @MainActor func shoot(at position: ConsoleGimbalPosition, point index: Int) async throws {
-                try checkRunning()
-                try await moveToTrajectoryPosition(position, through: target, precise: true)
-                while clock.now < nextShot {
-                    try checkRunning()
-                    try await clock.sleep(until: min(nextShot, clock.now.advanced(by: .milliseconds(200))))
-                }
-                try checkRunning()
-                guard reportedMode == .photo else { throw ControlError.modeChanged }
-                nextShot = clock.now.advanced(by: .seconds(plan.interval))
-                try await capturePhotoFrame(in: .photo, through: target, requireCompletion: true)
-                completed += 1
-                progress(index, completed)
-            }
-
             try checkRunning()
-            progress(0, 0)
-            if preview {
-                try await moveToTrajectoryPosition(first.position, through: target, precise: false)
-            } else {
-                try await shoot(at: first.position, point: 0)
-            }
 
-            for (offset, segmentSteps) in plan.segmentSteps.enumerated() {
-                let index = offset + 1
-                let previous = plan.points[index - 1]
-                let point = plan.points[index]
-                progress(index, completed)
-                let steps = preview ? 4 : segmentSteps
-                for step in 1...steps {
+            if preview {
+                try await runTrajectoryPreview(plan, through: target, checkRunning: checkRunning, progress: progress)
+            } else {
+                try await runTrajectoryTimelapse(plan, through: target, checkRunning: checkRunning, progress: progress)
+            }
+        } catch is CancellationError where session !== target || !connected || reconnecting {
+            throw TrajectoryError.connectionLost
+        }
+    }
+
+    private func runTrajectoryPreview(
+        _ plan: TrajectoryPlan, through target: LunaCameraSession,
+        checkRunning: () throws -> Void,
+        progress: (TrajectoryProgress) -> Void
+    ) async throws {
+        progress(.init(phase: .movingToStart))
+        for (index, point) in plan.points.enumerated() {
+            try checkRunning()
+            progress(.init(phase: .previewing(pointIndex: index)))
+            try await moveToTrajectoryPosition(point.position, through: target, precise: false)
+            try checkRunning()
+            if index + 1 < plan.points.count {
+                let clock = ContinuousClock()
+                let holdUntil = clock.now.advanced(by: .milliseconds(350))
+                while clock.now < holdUntil {
                     try checkRunning()
-                    let position = try TrajectoryPlan.position(from: previous.position, to: point.position,
-                                                               fraction: Double(step) / Double(steps))
-                    if preview {
-                        try await moveToTrajectoryPosition(position, through: target, precise: false)
-                    } else {
-                        try await shoot(at: position, point: index)
-                    }
+                    try await clock.sleep(until: min(holdUntil, clock.now.advanced(by: .milliseconds(100))))
                 }
             }
         }
     }
 
+    private func runTrajectoryTimelapse(
+        _ plan: TrajectoryPlan, through target: LunaCameraSession,
+        checkRunning: () throws -> Void,
+        progress: (TrajectoryProgress) -> Void
+    ) async throws {
+        guard let first = plan.points.first, let last = plan.points.last else {
+            throw ControlError.settingUnavailable
+        }
+
+        try await prepareTrajectoryTimelapse(through: target, resetDuration: true)
+        try checkRunning()
+
+        progress(.init(phase: .movingToStart))
+        try await moveToTrajectoryPosition(first.position, through: target, precise: true)
+        try checkRunning()
+
+        let localBackground = ConnectionBackgroundWindow()
+        localBackground.begin(keepAlive: true)
+        var recordingStarted = false
+
+        defer { localBackground.end() }
+
+        @MainActor func stopRecordingIfNeeded() async throws {
+            guard recordingStarted, session === target, connected else { return }
+            recordingStarted = false
+            progress(.init(phase: .stopping))
+            try await stopTrajectoryTimelapse(through: target)
+        }
+
+        do {
+            // 在发出开录指令前即标记，避免开录在途点停止或超时后漏发停录。
+            recordingStarted = true
+            try await submit(.startRecording, through: target)
+            adoptSnapshot(target.current)
+            try checkRunning()
+
+            let total = Double(plan.totalSeconds)
+            let clock = ContinuousClock()
+            let startedAt = clock.now
+            var lastSentPosition: ConsoleGimbalPosition? = first.position
+            var lastSentAt = startedAt
+            var consecutiveFailures = 0
+            var sawConfirmedRecording = target.current.recording.value == .recording
+            var idleSince: ContinuousClock.Instant?
+
+            @MainActor func verifyStillRecording(at now: ContinuousClock.Instant) throws {
+                switch target.current.recording.value {
+                case .recording:
+                    sawConfirmedRecording = true
+                    idleSince = nil
+                case .idle:
+                    guard sawConfirmedRecording else { return }
+                    let began = idleSince ?? now
+                    idleSince = began
+                    if Self.seconds(since: began, to: now) >= 0.6 {
+                        recordingStarted = false
+                        throw TrajectoryError.recordingStopped
+                    }
+                case .transitioning, nil:
+                    idleSince = nil
+                case .error:
+                    recordingStarted = false
+                    throw ControlError.captureFailed
+                }
+            }
+
+            progress(.init(phase: .recording(segmentIndex: 0, segmentProgress: 0, elapsed: 0, total: total)))
+
+            while true {
+                try checkRunning()
+                guard !gimbalSleeping else { throw ControlError.gimbalAsleep }
+                guard !gimbalWasAtLimit else { throw TrajectoryError.axisLimit }
+
+                let now = clock.now
+                try verifyStillRecording(at: now)
+
+                let elapsed = Self.seconds(since: startedAt, to: now)
+                let sample = try plan.sample(at: elapsed)
+                progress(.init(phase: .recording(
+                    segmentIndex: sample.segmentIndex,
+                    segmentProgress: sample.segmentProgress,
+                    elapsed: min(elapsed, total),
+                    total: total
+                )))
+
+                let finished = elapsed >= total
+                let targetPosition = finished ? last.position : sample.position
+                let angleMoved = lastSentPosition.map { TrajectoryPlan.angularSeparation($0, targetPosition) } ?? .infinity
+                let sinceLastSend = Self.seconds(since: lastSentAt, to: now)
+
+                if finished || angleMoved >= 0.02 || sinceLastSend >= 1.0 {
+                    let sent = await sendTrajectoryAngle(targetPosition, through: target, retries: finished ? 2 : 0)
+                    if sent {
+                        lastSentPosition = targetPosition
+                        lastSentAt = clock.now
+                        consecutiveFailures = 0
+                    } else {
+                        try checkRunning()
+                        try verifyStillRecording(at: clock.now)
+                        consecutiveFailures += 1
+                        if finished || consecutiveFailures >= 5 {
+                            throw ControlError.gimbalPosition
+                        }
+                    }
+                }
+
+                if finished {
+                    // 留出收尾余量，让云台落稳到终点后再停止机内延时录制。
+                    let settleUntil = clock.now.advanced(by: .milliseconds(350))
+                    while clock.now < settleUntil {
+                        try checkRunning()
+                        try await clock.sleep(until: min(settleUntil, clock.now.advanced(by: .milliseconds(100))))
+                    }
+                    break
+                }
+
+                let remaining = max(0, total - Self.seconds(since: startedAt, to: clock.now))
+                let slice = min(0.15, remaining)
+                if slice > 0 {
+                    try await clock.sleep(until: clock.now.advanced(by: .seconds(slice)))
+                }
+            }
+
+            progress(.init(phase: .stopping))
+            recordingStarted = false
+            try await stopTrajectoryTimelapse(through: target)
+        } catch {
+            do {
+                try await stopRecordingIfNeeded()
+            } catch {
+                // 用户点停止但相机仍未停录时，明确报错而非伪装已停止。
+                if error is CancellationError { throw ControlError.captureFailed }
+                throw error
+            }
+            throw error
+        }
+    }
+
+    /// 先停稳并松开云台，再可靠停止相机定点延迟录制并轮询确认真正回到空闲。
+    private func stopTrajectoryTimelapse(through target: LunaCameraSession) async throws {
+        await haltTrajectoryGimbal(through: target)
+
+        var lastError: Error = ControlError.captureFailed
+        for attempt in 0..<4 {
+            guard session === target, connected else { throw TrajectoryError.connectionLost }
+            await backend.refreshCapture()
+            adoptSnapshot(target.current)
+            if target.current.recording.value == .idle, capture?.isRecording != true {
+                return
+            }
+
+            // submode == 2 表示相机已接受停止、正在写卡保存，不再重复发停录。
+            if capture?.submode != 2 {
+                do {
+                    try await submit(.stopRecording, through: target)
+                    adoptSnapshot(target.current)
+                    if target.current.recording.value == .idle, capture?.isRecording != true {
+                        return
+                    }
+                } catch {
+                    lastError = error
+                    AppLog.error(error, context: "trajectory.stop.submit.\(attempt)")
+                    if let request = try? LunaProtocol.stopCaptureRequest(for: .timelapse) {
+                        do {
+                            _ = try await target.control(request, timeout: .seconds(5))
+                        } catch {
+                            lastError = error
+                            AppLog.error(error, context: "trajectory.stop.direct.\(attempt)")
+                        }
+                    }
+                }
+            }
+
+            let clock = ContinuousClock()
+            let waitUntil = clock.now.advanced(by: .seconds(4))
+            while clock.now < waitUntil {
+                guard session === target, connected else { throw TrajectoryError.connectionLost }
+                await backend.refreshCapture()
+                adoptSnapshot(target.current)
+                if target.current.recording.value == .idle, capture?.isRecording != true {
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(350))
+            }
+        }
+        throw lastError
+    }
+
+    private func haltTrajectoryGimbal(through target: LunaCameraSession) async {
+        if let getAngle = try? LunaProtocol.gimbalGetAngleRequest(),
+           let reply = try? await target.control(getAngle, timeout: .seconds(2)),
+           let angle = try? LunaGimbalAngle(response: reply),
+           angle.grf != 0,
+           let hold = try? LunaProtocol.gimbalSetAngle(pitch: angle.pitch, yaw: angle.yaw) {
+            _ = try? await target.control(hold, timeout: .seconds(2))
+        }
+        if let release = try? LunaProtocol.gimbalReleaseRequest() {
+            _ = try? await target.control(release, timeout: .seconds(2))
+        }
+    }
+
+    private func sendTrajectoryAngle(
+        _ position: ConsoleGimbalPosition, through target: LunaCameraSession, retries: Int
+    ) async -> Bool {
+        guard let request = try? LunaProtocol.gimbalSetAngle(pitch: Float(position.pitch), yaw: Float(position.yaw)) else {
+            return false
+        }
+        for attempt in 0...retries {
+            if session !== target || !connected { return false }
+            if let reply = try? await target.control(request, timeout: .seconds(2)), !reply.isEmpty {
+                return true
+            }
+            if attempt < retries {
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+        }
+        return false
+    }
+
+    private static func seconds(since start: ContinuousClock.Instant, to end: ContinuousClock.Instant) -> TimeInterval {
+        let duration = start.duration(to: end)
+        let components = duration.components
+        return Double(components.seconds) + Double(components.attoseconds) / 1e18
+    }
+
     private func withTrajectoryControl<Value>(_ work: (LunaCameraSession) async throws -> Value) async throws -> Value {
-        guard canChangeMode, let target = session else { throw ControlError.cameraBusy }
+        guard canChangeMode, !trajectoryActive, let target = session else { throw ControlError.cameraBusy }
         releaseGimbal()
         busy = true
         defer {
@@ -2891,10 +3134,17 @@ extension CameraController {
         }
     }
 
-    private func prepareTrajectoryPhoto(through target: LunaCameraSession) async throws {
-        try await applyMode(.photo, through: target)
-        selectedMode = .photo
-        try await ensureSelectedParameters(in: .photo, through: target)
+    private func prepareTrajectoryTimelapse(through target: LunaCameraSession, resetDuration: Bool) async throws {
+        try await applyMode(.timelapse, through: target)
+        selectedMode = .timelapse
+        try await ensureSelectedParameters(in: .timelapse, through: target)
+        if resetDuration, reportedParameters?.lapseDurationSeconds != 0 {
+            selectedParameters[.timelapse]?.lapseDurationSeconds = nil
+            let confirmed = try await commands(through: target).writeLapseSetting(
+                .duration, value: 0, in: .timelapse, isCurrent: { true })
+            try validate(target)
+            acceptReported(confirmed)
+        }
     }
 
     private func moveToTrajectoryPosition(
@@ -2915,13 +3165,13 @@ extension CameraController {
 }
 
 private enum TrajectoryError: LocalizedError {
-    case connectionLost, axisLimit, intervalTooShort
+    case connectionLost, axisLimit, recordingStopped
 
     var errorDescription: String? {
         switch self {
         case .connectionLost: String(localized: "trajectory.connectionLost")
         case .axisLimit: String(localized: "console.notice.gimbalLimit")
-        case .intervalTooShort: String(localized: "trajectory.intervalTooShort")
+        case .recordingStopped: String(localized: "trajectory.recordingStopped")
         }
     }
 }

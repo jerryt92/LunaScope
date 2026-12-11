@@ -54,8 +54,14 @@ struct ConsoleView: View {
                 }
             }
             .toolbarVisibility(trajectory ? .automatic : .hidden, for: .navigationBar)
+            .navigationBarBackButtonHidden(trajectory && camera.trajectoryActive)
         }
         .toolbarVisibility(fullScreen || trajectory ? .hidden : .automatic, for: .tabBar)
+        .task(id: trajectoryModeTrigger) {
+            if trajectory, camera.connected, camera.shootingMode != .timelapse, camera.canEditShootingSettings {
+                camera.setMode(.timelapse)
+            }
+        }
         .statusBarHidden(fullScreen)
         .persistentSystemOverlays(fullScreen && !fullScreenControlsVisible ? .hidden : .automatic)
         .foregroundStyle(.white)
@@ -64,10 +70,14 @@ struct ConsoleView: View {
         .onChange(of: scenePhase) { _, next in
             if next != .active { camera.releaseGimbal() }
         }
-        .onAppear { displaysPreview = true }
+        .onAppear {
+            displaysPreview = true
+            if trajectory { camera.isTrajectoryPresented = true }
+        }
         .onDisappear {
             displaysPreview = false
             fullScreen = false
+            if trajectory { camera.isTrajectoryPresented = false }
             camera.pictureInPicture.cancelPendingStart()
             camera.releaseGimbal()
         }
@@ -140,54 +150,99 @@ struct ConsoleView: View {
         camera.setContinuousInterval(ConsoleShootInterval(selection: selection))
     }
 
+    private struct TrajectoryModeTrigger: Equatable {
+        let enabled: Bool
+        let connected: Bool
+        let isTimelapse: Bool
+        let canEdit: Bool
+    }
+
+    private var trajectoryModeTrigger: TrajectoryModeTrigger {
+        TrajectoryModeTrigger(
+            enabled: trajectory,
+            connected: camera.connected,
+            isTimelapse: camera.shootingMode == .timelapse,
+            canEdit: camera.canEditShootingSettings
+        )
+    }
+
     private func trajectoryLayout(in size: CGSize, landscape: Bool) -> some View {
-        let width = max(1, size.width - 2 * Layout.spacing)
-        let viewfinderHeight = min(width * 0.75, max(88, size.height * (landscape ? 0.46 : 0.47)))
-        let layout = landscape ? AnyLayout(HStackLayout(spacing: Layout.spacing))
-            : AnyLayout(VStackLayout(spacing: Layout.spacing))
-        return VStack(spacing: 0) {
+        let contentWidth = max(1, size.width - 2 * Layout.spacing)
+        let contentHeight = max(1, size.height - 2 * Layout.spacing)
+        if landscape {
+            let availableWidth = max(1, contentWidth - Layout.spacing)
+            let preferredSidebarWidth = min(Layout.maximumSidebarWidth, max(Layout.controlsWidth, availableWidth * 0.44))
+            let sidebarWidth = min(availableWidth * 0.52, preferredSidebarWidth)
+            let previewWidth = max(1, availableWidth - sidebarWidth)
+            let showsZoom = camera.shootingMode == .timelapse && camera.zoomLimits?.offersChoice == true
+            let zoomBand = showsZoom ? ConsoleZoomControls.barHeight + Layout.spacing : 0
+            let previewMaxHeight = max(1, contentHeight - zoomBand)
+            let stage = AVMakeRect(
+                aspectRatio: Layout.previewStageAspect,
+                insideRect: CGRect(x: 0, y: 0, width: previewWidth, height: previewMaxHeight)
+            )
+            return AnyView(
+                HStack(alignment: .top, spacing: Layout.spacing) {
+                    VStack(spacing: Layout.spacing) {
+                        flexibleViewfinder(maxWidth: previewWidth)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: stage.height)
+                        if showsZoom, let limits = camera.zoomLimits {
+                            ConsoleZoomControls(camera: camera, limits: limits, gestureActive: $isAdjustingZoom)
+                        }
+                    }
+                    .frame(width: previewWidth, height: contentHeight, alignment: .top)
+
+                    ScrollView(.vertical) {
+                        VStack(spacing: Layout.spacing) {
+                            if camera.connected { parametersPanel(width: sidebarWidth, columns: 3) }
+                            TrajectoryTimeline(camera: camera, isAdjustingZoom: isAdjustingZoom) {
+                                trajectoryGimbalControls
+                            }
+                        }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(width: sidebarWidth, height: contentHeight, alignment: .top)
+                }
+                .padding(Layout.spacing)
+            )
+        }
+
+        let viewfinderHeight = contentWidth * 3 / 4
+        return AnyView(
             ScrollView {
                 VStack(spacing: Layout.spacing) {
-                    if camera.connected {
-                        if camera.shootingMode == .photo {
-                            parametersPanel(width: width)
-                        } else {
-                            Button("trajectory.photoSettings") {
-                                Task {
-                                    do { try await camera.prepareTrajectorySettings() }
-                                    catch is CancellationError {}
-                                    catch { camera.showNotice(error.localizedDescription, isError: true) }
-                                }
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(!camera.canPrepareTrajectory)
-                        }
-                    }
-                    layout {
-                        flexibleViewfinder(maxWidth: width)
-                            .frame(height: viewfinderHeight)
-                        if camera.connected {
-                            HStack(spacing: Layout.spacing) {
-                                joystick
-                                if camera.gimbalSleeping {
-                                    wakeButton
-                                } else {
-                                    gimbalAimButton("console.gimbal.center", icon: "scope", recenter: true)
-                                        .disabled(!camera.canControlTrajectory)
-                                }
-                            }
-                            .disabled(shootingPanelDisabled || camera.continuousShooting)
-                        }
-                    }
-                    if camera.shootingMode == .photo, let limits = camera.zoomLimits, limits.offersChoice {
+                    if camera.connected { parametersPanel(width: contentWidth) }
+                    flexibleViewfinder(maxWidth: contentWidth)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: viewfinderHeight)
+                    if camera.shootingMode == .timelapse, let limits = camera.zoomLimits, limits.offersChoice {
                         ConsoleZoomControls(camera: camera, limits: limits, gestureActive: $isAdjustingZoom)
+                    }
+                    TrajectoryTimeline(camera: camera, isAdjustingZoom: isAdjustingZoom) {
+                        trajectoryGimbalControls
                     }
                 }
                 .padding(Layout.spacing)
             }
             .scrollBounceBehavior(.basedOnSize)
-            TrajectoryTimeline(camera: camera, isAdjustingZoom: isAdjustingZoom)
+        )
+    }
+
+    private var trajectoryGimbalControls: some View {
+        HStack(alignment: .center, spacing: Layout.spacing) {
+            joystick
+            if camera.gimbalSleeping {
+                wakeButton
+            } else {
+                VStack(spacing: 8) {
+                    gimbalAimButton("console.gimbal.center", icon: "scope", recenter: true)
+                    gimbalAimButton("console.gimbal.flip", icon: "arrow.left.arrow.right", recenter: false)
+                }
+                .disabled(!camera.canControlTrajectory)
+            }
         }
+        .disabled(shootingPanelDisabled || camera.continuousShooting || camera.trajectoryActive)
     }
 
     private func shootingLayout(in size: CGSize, landscape: Bool) -> some View {
@@ -443,8 +498,8 @@ struct ConsoleView: View {
             let stage = AVMakeRect(aspectRatio: Layout.previewStageAspect, insideRect: slot)
             viewfinderStage(size: CGSize(width: stage.width, height: stage.height))
                 .frame(width: stage.width, height: stage.height)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
                 .transaction { $0.animation = nil }
         }
     }
@@ -461,7 +516,28 @@ struct ConsoleView: View {
         }
         .frame(width: size.width, height: size.height)
         .overlay(alignment: .topTrailing) {
-            if !trajectory { previewChromeButtons.padding(Layout.padding) }
+            if !trajectory {
+                previewChromeButtons.padding(Layout.padding)
+            } else {
+                HStack(spacing: 6) {
+                    if camera.recording {
+                        HStack(spacing: 5) {
+                            Circle().fill(Color.red).frame(width: 7, height: 7)
+                            Text(verbatim: "REC")
+                                .font(.caption2.weight(.bold).monospacedDigit())
+                                .foregroundStyle(.white)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .allowsHitTesting(false)
+                    }
+                    if camera.pictureInPicture.isSupported {
+                        pictureInPictureButton
+                    }
+                }
+                .padding(Layout.padding)
+            }
         }
         .overlay(alignment: .topLeading) {
             if !camera.pictureInPicture.isActive && (camera.connected || camera.pictureReady) {
@@ -812,7 +888,8 @@ struct ConsoleView: View {
         if !trajectory, camera.continuousPhoto { slots.append(.interval) }
         slots.append(contentsOf: ConsoleFormatControl.available(for: camera).map(ParameterSlot.format))
         if let mode = camera.shootingMode {
-            slots.append(contentsOf: ConsoleLapseControl.available(in: mode).map(ParameterSlot.lapse))
+            let lapseControls = ConsoleLapseControl.available(in: mode).filter { !trajectory || $0 != .duration }
+            slots.append(contentsOf: lapseControls.map(ParameterSlot.lapse))
         }
         if camera.shootingMode == .pano {
             if !camera.focusChoices.isEmpty { slots.append(.focus) }

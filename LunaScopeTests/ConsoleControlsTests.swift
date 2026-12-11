@@ -1053,6 +1053,80 @@ final class ConsoleControlsTests: XCTestCase {
         XCTAssertNil(confirmed.exposure?.isoTopLimit)
     }
 
+    func testTrajectoryPlanSegmentTimingSamplingAndMigration() throws {
+        let cameraID = UUID()
+        let p0 = try XCTUnwrap(ConsoleGimbalPosition(cameraID: cameraID, yaw: 0, pitch: 0))
+        let p1 = try XCTUnwrap(ConsoleGimbalPosition(cameraID: cameraID, yaw: 60, pitch: 20))
+        let p2 = try XCTUnwrap(ConsoleGimbalPosition(cameraID: cameraID, yaw: 120, pitch: -10))
+
+        var plan = TrajectoryPlan()
+        plan.appendPoint(p0)
+        XCTAssertEqual(plan.segmentCount, 0)
+        XCTAssertEqual(plan.totalSeconds, 0)
+
+        plan.appendPoint(p1)
+        XCTAssertEqual(plan.segmentCount, 1)
+        XCTAssertEqual(plan.segmentSeconds(at: 0), TrajectoryPlan.defaultSegmentSeconds)
+        plan.setSegmentSeconds(40, at: 0)
+
+        // 新追加的关键点继承前一段时长。
+        plan.appendPoint(p2)
+        XCTAssertEqual(plan.segmentCount, 2)
+        XCTAssertEqual(plan.segmentSeconds(at: 1), 40)
+        plan.setSegmentSeconds(80, at: 1)
+        XCTAssertEqual(plan.totalSeconds, 120)
+
+        // 按时间采样跨段插值。
+        let start = try plan.sample(at: 0)
+        XCTAssertEqual(start.segmentIndex, 0)
+        XCTAssertEqual(start.position.yaw, 0, accuracy: 0.01)
+        XCTAssertEqual(start.position.pitch, 0, accuracy: 0.01)
+
+        let midFirst = try plan.sample(at: 20)
+        XCTAssertEqual(midFirst.segmentIndex, 0)
+        XCTAssertEqual(midFirst.segmentProgress, 0.5, accuracy: 0.001)
+        XCTAssertEqual(midFirst.position.yaw, 30, accuracy: 0.01)
+        XCTAssertEqual(midFirst.position.pitch, 10, accuracy: 0.01)
+
+        let midSecond = try plan.sample(at: 80)
+        XCTAssertEqual(midSecond.segmentIndex, 1)
+        XCTAssertEqual(midSecond.segmentProgress, 0.5, accuracy: 0.001)
+        XCTAssertEqual(midSecond.position.yaw, 90, accuracy: 0.01)
+        XCTAssertEqual(midSecond.position.pitch, 5, accuracy: 0.01)
+
+        let end = try plan.sample(at: 200)
+        XCTAssertEqual(end.segmentIndex, 1)
+        XCTAssertEqual(end.segmentProgress, 1, accuracy: 0.001)
+        XCTAssertEqual(end.position.yaw, 120, accuracy: 0.01)
+        XCTAssertEqual(end.position.pitch, -10, accuracy: 0.01)
+
+        // 定点延迟成片估算：120 秒、间隔 1000ms、30fps -> 121 帧 ≈ 4.033 秒。
+        let output = try XCTUnwrap(plan.estimatedOutputSeconds(intervalMilliseconds: 1_000, framesPerSecond: 30))
+        XCTAssertEqual(output, 121.0 / 30.0, accuracy: 0.01)
+
+        // 应用到全部路段。
+        plan.setAllSegmentSeconds(90)
+        XCTAssertEqual(plan.totalSeconds, 180)
+        XCTAssertEqual(plan.segmentSeconds(at: 0), 90)
+        XCTAssertEqual(plan.segmentSeconds(at: 1), 90)
+
+        // 兼容旧版 JSON（不含 travelSeconds 字段）。
+        let legacyJSON = """
+        {
+          "interval": 5,
+          "durationMinutes": 5,
+          "points": [
+            { "id": "\(UUID().uuidString)", "position": { "cameraID": "\(cameraID.uuidString)", "yaw": 0, "pitch": 0 } },
+            { "id": "\(UUID().uuidString)", "position": { "cameraID": "\(cameraID.uuidString)", "yaw": 45, "pitch": 10 } }
+          ]
+        }
+        """
+        let migrated = TrajectoryPlan.load(Data(legacyJSON.utf8))
+        XCTAssertEqual(migrated.points.count, 2)
+        XCTAssertEqual(migrated.segmentSeconds(at: 0), TrajectoryPlan.defaultSegmentSeconds)
+        XCTAssertTrue(migrated.matches(cameraID: cameraID))
+    }
+
 }
 
 @MainActor

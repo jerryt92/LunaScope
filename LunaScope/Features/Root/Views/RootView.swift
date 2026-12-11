@@ -73,7 +73,7 @@ struct RootView: View {
             if connected, sheet == .connection { sheet = nil }
         }
         .onChange(of: camera.previewRestoreRequest) { _, request in
-            if request != nil { tab = .shooting }
+            if request != nil, !camera.isTrajectoryPresented { tab = .shooting }
         }
         .onChange(of: appSettings.parameterSavesUseICloud) { _, enabled in
             camera.configureParameterSavesICloud(enabled)

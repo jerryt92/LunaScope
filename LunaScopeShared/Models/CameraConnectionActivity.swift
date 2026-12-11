@@ -4,7 +4,7 @@ import ActivityKit
 /// 录像 / 连拍 / 相册传输也会反映在此，便于后台时保持可见。
 nonisolated struct CameraConnectionActivity: ActivityAttributes {
     enum Status: String, Codable, Hashable, Sendable {
-        case connecting, connected, recording, continuous
+        case connecting, connected, recording, continuous, trajectory
         case background, verifying, reconnecting, disconnected
     }
 

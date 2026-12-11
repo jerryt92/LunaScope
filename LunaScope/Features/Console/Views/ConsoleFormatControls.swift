@@ -1,11 +1,12 @@
 import LunaTransportProtocol
 import SwiftUI
+import UIKit
 
 /// 规格类配置的单项；由参数栏按需排入同一行。
 enum ConsoleFormatControl: Hashable {
-    case photoSize, photoRAW, ratio, resolution, frameRate
+    case photoSize, photoRAW, videoSize, frameRate
 
-    /// 当前模式可写入的规格项，顺序与原先菜单一致。
+    /// 当前模式可写入的规格项，所有模式统一以「画面尺寸」收纳比例与分辨率/画质。
     static func available(for camera: CameraController) -> [Self] {
         guard let mode = camera.shootingMode, let profile = camera.cameraProfile else { return [] }
         switch mode {
@@ -17,15 +18,14 @@ enum ConsoleFormatControl: Hashable {
             return []
         default:
             let all = profile.video(for: mode)
+            guard !all.isEmpty else { return [] }
             let current = camera.parameters?.format.flatMap { profile.videoFormat($0) }
             let ratios = unique(all.map(\.aspectLabel))
             let sameRatio = all.filter { $0.aspectLabel == (current?.aspectLabel ?? ratios.first) }
             let sizes = unique(sameRatio.map(VideoSize.init))
             let currentSize = current.map(VideoSize.init)
             let sameSize = sameRatio.filter { VideoSize($0) == (currentSize ?? sizes.first) }
-            var items: [Self] = []
-            if !ratios.isEmpty { items.append(.ratio) }
-            if !sizes.isEmpty { items.append(.resolution) }
+            var items: [Self] = [.videoSize]
             if !sameSize.isEmpty { items.append(.frameRate) }
             return items
         }
@@ -51,36 +51,57 @@ struct ConsoleFormatControls: View {
     let camera: CameraController
     let control: ConsoleFormatControl
     @State private var photoSizeSelection: PhotoSizeDraft?
+    @State private var videoSizeSelection: VideoSizeDraft?
 
     var body: some View {
         switch control {
         case .photoSize: photoSizeControl
         case .photoRAW: photoRAWMenu
-        case .ratio: videoRatioMenu
-        case .resolution: videoSizeMenu
+        case .videoSize: videoSizeControl
         case .frameRate: frameRateMenu
         }
     }
 
-    /// 照片尺寸：点开后左右分栏，一边选标准/超清，一边选比例。
-    /// 实况开启时仍列出超清；选中冲突规格时由 setFormat 关掉实况。
+    /// 照片模式下的「画面尺寸」：原生双栏滚轮，快速滑动不被外部刷新打断，完成或收起时以 UI 当前行为准写入。
     private var photoSizeControl: some View {
         let photos = camera.cameraProfile?.photoFormats ?? []
         let current = photos.first { $0.id == camera.parameters?.format }
         return Button {
             photoSizeSelection = PhotoSizeDraft(formats: photos, current: current)
         } label: {
-            ConsoleMenuLabel(title: "console.format.photoSize",
-                             value: current.map { "\($0.ratio) · \(qualityLabel($0.quality))" })
+            ConsoleMenuLabel(title: "console.format.frameSize",
+                             value: current.map { "\(qualityLabel($0.quality)) · \($0.ratio)" })
         }
         .buttonStyle(.plain)
         .disabled(!camera.canEditShootingSettings || photos.isEmpty)
-        .accessibilityIdentifier("console.format.photoSize")
+        .accessibilityIdentifier("console.format.frameSize")
         .sheet(item: $photoSizeSelection) { draft in
-            PhotoSizeSheet(camera: camera, draft: draft) { photoSizeSelection = nil }
+            PhotoSizeSheet(draft: draft, commit: camera.setFormat) { photoSizeSelection = nil }
+                .equatable()
         }
         .onChange(of: camera.shootingMode) { photoSizeSelection = nil }
         .onChange(of: camera.connected) { if !camera.connected { photoSizeSelection = nil } }
+    }
+
+    /// 视频类模式下的「画面尺寸」：原生双栏滚轮（左分辨率、右比例），快速滑动不被外部刷新打断，完成或收起时以 UI 当前行为准写入。
+    private var videoSizeControl: some View {
+        let formats = videoFormats
+        let current = currentVideo
+        return Button {
+            videoSizeSelection = VideoSizeDraft(formats: formats, current: current)
+        } label: {
+            ConsoleMenuLabel(title: "console.format.frameSize",
+                             value: current.map { "\(Self.resolutionLabel(width: $0.width, height: $0.height)) · \($0.aspectLabel)" })
+        }
+        .buttonStyle(.plain)
+        .disabled(!camera.canEditShootingSettings || formats.isEmpty)
+        .accessibilityIdentifier("console.format.frameSize")
+        .sheet(item: $videoSizeSelection) { draft in
+            VideoSizeSheet(draft: draft, commit: camera.setFormat) { videoSizeSelection = nil }
+                .equatable()
+        }
+        .onChange(of: camera.shootingMode) { videoSizeSelection = nil }
+        .onChange(of: camera.connected) { if !camera.connected { videoSizeSelection = nil } }
     }
 
     private var photoRAWMenu: some View {
@@ -102,32 +123,6 @@ struct ConsoleFormatControls: View {
             select: camera.setPhotoRAW
         )
         .equatable()
-    }
-
-    private var videoRatioMenu: some View {
-        let all = videoFormats
-        let current = currentVideo
-        let options = unique(all.map(\.aspectLabel)).compactMap { ratio -> ConsoleChoiceMenu<UInt64>.Option? in
-            guard let choice = ConsoleCaptureFormats.closestVideo(all.filter { $0.aspectLabel == ratio }, to: current)
-            else { return nil }
-            return .init(id: ratio, value: choice.rawValue, title: ratio, selected: current?.aspectLabel == ratio)
-        }
-        return videoMenu("console.format.ratio", value: current?.aspectLabel, identifier: "console.format.ratio", options: options)
-    }
-
-    private var videoSizeMenu: some View {
-        let current = currentVideo
-        let formats = currentAspectFormats
-        let options = unique(formats.map(VideoSize.init)).compactMap { size -> ConsoleChoiceMenu<UInt64>.Option? in
-            guard let choice = ConsoleCaptureFormats.closestVideo(formats.filter { VideoSize($0) == size }, to: current)
-            else { return nil }
-            return .init(id: "\(size.width)x\(size.height)", value: choice.rawValue, title: resolution(size.width, size.height),
-                         selected: current.map(VideoSize.init) == size)
-        }
-        return videoMenu(
-            "console.format.resolution", value: current.map { resolution($0.width, $0.height) },
-            identifier: "console.format.resolution", options: options
-        )
     }
 
     private var frameRateMenu: some View {
@@ -167,12 +162,26 @@ struct ConsoleFormatControls: View {
         camera.parameters?.format.flatMap { camera.cameraProfile?.videoFormat($0) }
     }
 
-    private func unique<Value: Hashable>(_ values: [Value]) -> [Value] {
-        var seen: Set<Value> = []
-        return values.filter { seen.insert($0).inserted }
+    fileprivate nonisolated static func resolutionTierTag(width: Int, height: Int) -> String {
+        let longEdge = max(width, height)
+        let shortEdge = min(width, height)
+        switch longEdge {
+        case 7680...: return "8K"
+        case 6000...: return "6K"
+        case 5000...: return "5K"
+        case 3840...: return "4K"
+        case 3000...: return "3K"
+        case 2688...: return "2.7K"
+        case 2560...: return "1440P"
+        case 1920...: return "1080P"
+        case 1280...: return "720P"
+        default: return "\(shortEdge)P"
+        }
     }
 
-    private func resolution(_ width: Int, _ height: Int) -> String { "\(width) × \(height)" }
+    fileprivate nonisolated static func resolutionLabel(width: Int, height: Int) -> String {
+        "\(width)×\(height) (\(resolutionTierTag(width: width, height: height)))"
+    }
 
     private func frameRate(_ rate: Double) -> String {
         let value = rate.formatted(.number.precision(.fractionLength(0...2)))
@@ -183,16 +192,22 @@ struct ConsoleFormatControls: View {
         Self.qualityLabel(quality)
     }
 
-    fileprivate static func qualityLabel(_ quality: ConsoleCaptureFormats.Photo.Quality) -> String {
+    fileprivate nonisolated static func qualityLabel(_ quality: ConsoleCaptureFormats.Photo.Quality) -> String {
         switch quality {
         case .standard: String(localized: "console.format.standardPhoto")
         case .ultra: String(localized: "console.format.ultraPhoto")
         }
     }
 
-    private nonisolated struct VideoSize: Hashable {
+    fileprivate nonisolated struct VideoSize: Hashable {
         let width: Int
         let height: Int
+
+        init(width: Int, height: Int) {
+            self.width = width
+            self.height = height
+        }
+
         init(_ format: LunaVideoResolution) {
             width = format.width
             height = format.height
@@ -200,121 +215,557 @@ struct ConsoleFormatControls: View {
     }
 }
 
-/// 打开照片尺寸面板时冻结可选规格，避免回读抖动重置滚轮。
-private struct PhotoSizeDraft: Identifiable {
+/// 打开视频画面尺寸面板时冻结可选规格，避免相机回读触发重绘打断滚轮。
+/// 左栏为当前比例下的具体像素分辨率并括号标注 K/P（如 3840×2160 (4K)、1920×1080 (1080P)），右栏为画面比例。
+private struct VideoSizeDraft: Identifiable {
     let id = UUID()
-    let formats: [ConsoleCaptureFormats.Photo]
-    let current: ConsoleCaptureFormats.Photo?
+    let formats: [LunaVideoResolution]
+    let current: LunaVideoResolution?
+    let ratios: [String]
+    let sizesByRatio: [[ConsoleFormatControls.VideoSize]]
+    let sizeLabelsByRatio: [[String]]
+    let initialSizeRow: Int
+    let initialRatioRow: Int
+
+    init(formats: [LunaVideoResolution], current: LunaVideoResolution?) {
+        self.formats = formats
+        self.current = current
+        var seenRatios: Set<String> = []
+        let ratioList = formats.compactMap { format in
+            seenRatios.insert(format.aspectLabel).inserted ? format.aspectLabel : nil
+        }
+        self.ratios = ratioList
+        let groupedSizes: [[ConsoleFormatControls.VideoSize]] = ratioList.map { ratio in
+            var seenSizes: Set<ConsoleFormatControls.VideoSize> = []
+            return formats
+                .filter { $0.aspectLabel == ratio }
+                .map(ConsoleFormatControls.VideoSize.init)
+                .filter { seenSizes.insert($0).inserted }
+                .sorted { lhs, rhs in
+                    let lhsLong = max(lhs.width, lhs.height)
+                    let rhsLong = max(rhs.width, rhs.height)
+                    if lhsLong != rhsLong { return lhsLong > rhsLong }
+                    return lhs.width * lhs.height > rhs.width * rhs.height
+                }
+        }
+        self.sizesByRatio = groupedSizes
+        self.sizeLabelsByRatio = groupedSizes.map { list in
+            list.map { ConsoleFormatControls.resolutionLabel(width: $0.width, height: $0.height) }
+        }
+        let initial = current ?? formats.first
+        let rIndex = initial.flatMap { ratioList.firstIndex(of: $0.aspectLabel) } ?? 0
+        self.initialRatioRow = rIndex
+        if let initial, groupedSizes.indices.contains(rIndex),
+           let sIndex = groupedSizes[rIndex].firstIndex(of: ConsoleFormatControls.VideoSize(initial)) {
+            self.initialSizeRow = sIndex
+        } else {
+            self.initialSizeRow = 0
+        }
+    }
+
+    func resolve(sizeRow: Int, ratioRow: Int) -> LunaVideoResolution? {
+        guard ratios.indices.contains(ratioRow) else { return nil }
+        let ratio = ratios[ratioRow]
+        let sameRatio = formats.filter { $0.aspectLabel == ratio }
+        let sizes = sizesByRatio[ratioRow]
+        let candidates: [LunaVideoResolution]
+        if sizes.indices.contains(sizeRow) {
+            let size = sizes[sizeRow]
+            let exact = sameRatio.filter { ConsoleFormatControls.VideoSize($0) == size }
+            candidates = exact.isEmpty ? sameRatio : exact
+        } else {
+            candidates = sameRatio
+        }
+        return ConsoleCaptureFormats.closestVideo(candidates, to: current)
+    }
+
+    func preferredSizeRow(fromRatioRow oldRatio: Int, oldSizeRow: Int, toRatioRow newRatio: Int) -> Int {
+        guard sizesByRatio.indices.contains(newRatio) else { return 0 }
+        let newSizes = sizesByRatio[newRatio]
+        guard !newSizes.isEmpty else { return 0 }
+        let oldSizes = sizesByRatio.indices.contains(oldRatio) ? sizesByRatio[oldRatio] : []
+        guard oldSizes.indices.contains(oldSizeRow) else { return 0 }
+        let kept = oldSizes[oldSizeRow]
+        let keptLong = max(kept.width, kept.height)
+        let keptArea = kept.width * kept.height
+        return newSizes.indices.min { lhsIndex, rhsIndex in
+            let lhs = newSizes[lhsIndex]
+            let rhs = newSizes[rhsIndex]
+            let lhsLongDiff = abs(max(lhs.width, lhs.height) - keptLong)
+            let rhsLongDiff = abs(max(rhs.width, rhs.height) - keptLong)
+            if lhsLongDiff != rhsLongDiff { return lhsLongDiff < rhsLongDiff }
+            return abs(lhs.width * lhs.height - keptArea) < abs(rhs.width * rhs.height - keptArea)
+        } ?? 0
+    }
 }
 
-/// 照片尺寸双栏：左栏标准/超清，右栏比例；选中即写入对应组合规格。
-private struct PhotoSizeSheet: View {
-    let camera: CameraController
-    let draft: PhotoSizeDraft
+/// 视频画面尺寸双栏：左栏分辨率（像素 + 括号 K/P），右栏画面比例。
+/// 滚轮完全由原生 UIPickerView 持有，绝不被 SwiftUI 状态回写或打断；完成或下滑收起时以 UI 当前停留行为准写入。
+private struct VideoSizeSheet: View, Equatable {
+    private static let leftWidthFraction: CGFloat = 0.68
+
+    let draft: VideoSizeDraft
+    let commit: (UInt64) -> Void
     let dismiss: () -> Void
-    @State private var quality: ConsoleCaptureFormats.Photo.Quality
-    @State private var ratio: String
+    @State private var picker = DualWheelPicker.Controller()
+    @State private var cancelled = false
+    @State private var didCommit = false
 
-    init(camera: CameraController, draft: PhotoSizeDraft, dismiss: @escaping () -> Void) {
-        self.camera = camera
-        self.draft = draft
-        self.dismiss = dismiss
-        let current = draft.current
-        _quality = State(initialValue: current?.quality ?? draft.formats.first?.quality ?? .standard)
-        _ratio = State(initialValue: current?.ratio ?? draft.formats.first?.ratio ?? "4:3")
-    }
-
-    private var qualities: [ConsoleCaptureFormats.Photo.Quality] {
-        ConsoleCaptureFormats.Photo.Quality.allCases.filter { quality in
-            draft.formats.contains { $0.quality == quality }
-        }
-    }
-
-    private var ratios: [String] {
-        var seen: Set<String> = []
-        // 比例列表随当前画质变化：超清可能没有竖幅等规格。
-        return draft.formats.filter { $0.quality == quality }.compactMap { format in
-            seen.insert(format.ratio).inserted ? format.ratio : nil
-        }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.draft.id == rhs.draft.id
     }
 
     var body: some View {
         NavigationStack {
-            HStack(alignment: .top, spacing: 0) {
-                column("console.format.quality") {
-                    Picker("console.format.quality", selection: $quality) {
-                        ForEach(qualities, id: \.self) { value in
-                            Text(ConsoleFormatControls.qualityLabel(value)).tag(value)
-                        }
-                    }
-                    .pickerStyle(.wheel)
-                    .accessibilityIdentifier("console.format.quality.wheel")
-                    .onChange(of: quality, initial: false) { _, value in
-                        apply(quality: value, ratio: preferredRatio(keeping: ratio, quality: value))
-                    }
-                }
-                Divider()
-                column("console.format.ratio") {
-                    Picker("console.format.ratio", selection: $ratio) {
-                        ForEach(ratios, id: \.self) { value in
-                            Text(verbatim: value).tag(value)
-                        }
-                    }
-                    .pickerStyle(.wheel)
-                    .accessibilityIdentifier("console.format.ratio.wheel")
-                    .onChange(of: ratio, initial: false) { _, value in
-                        apply(quality: quality, ratio: value)
+            VStack(spacing: 4) {
+                GeometryReader { proxy in
+                    let leftWidth = proxy.size.width * Self.leftWidthFraction
+                    HStack(spacing: 0) {
+                        Text("console.format.resolution")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: leftWidth)
+                        Text("console.format.ratio")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: proxy.size.width - leftWidth)
                     }
                 }
+                .frame(height: 18)
+                .padding(.top, 4)
+
+                DualWheelPicker(
+                    controller: picker,
+                    mode: .rightDrivesLeft(
+                        rightItems: draft.ratios,
+                        leftItems: { ratioRow in
+                            draft.sizeLabelsByRatio.indices.contains(ratioRow) ? draft.sizeLabelsByRatio[ratioRow] : []
+                        },
+                        preferredLeftRow: { oldRight, oldLeft, newRight in
+                            draft.preferredSizeRow(fromRatioRow: oldRight, oldSizeRow: oldLeft, toRatioRow: newRight)
+                        }
+                    ),
+                    initialLeftRow: draft.initialSizeRow,
+                    initialRightRow: draft.initialRatioRow,
+                    leftWidthFraction: Self.leftWidthFraction
+                )
+                .frame(maxWidth: .infinity)
+                .frame(height: 216)
             }
             .padding(.horizontal, 8)
-            .navigationTitle("console.format.photoSize")
+            .navigationTitle("console.format.frameSize")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("common.close", action: dismiss)
+                    Button("common.cancel") {
+                        cancelled = true
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("common.done") {
+                        commitIfNeeded()
+                        dismiss()
+                    }
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.height(310)])
+        .presentationDragIndicator(.visible)
         .presentationContentInteraction(.scrolls)
         .tint(Palette.accent)
-        .onChange(of: qualities) { _, values in
-            if !values.contains(quality), let first = values.first {
-                quality = first
-                ratio = preferredRatio(keeping: ratio, quality: first)
+        .onDisappear {
+            if !cancelled { commitIfNeeded() }
+        }
+    }
+
+    private func commitIfNeeded() {
+        guard !didCommit else { return }
+        didCommit = true
+        let (sizeRow, ratioRow) = picker.currentSelection() ?? (draft.initialSizeRow, draft.initialRatioRow)
+        guard let choice = draft.resolve(sizeRow: sizeRow, ratioRow: ratioRow),
+              choice.rawValue != draft.current?.rawValue else { return }
+        commit(choice.rawValue)
+    }
+}
+
+/// 打开照片画面尺寸面板时冻结可选规格，避免相机回读触发重绘打断滚轮。
+private struct PhotoSizeDraft: Identifiable {
+    let id = UUID()
+    let formats: [ConsoleCaptureFormats.Photo]
+    let current: ConsoleCaptureFormats.Photo?
+    let qualities: [ConsoleCaptureFormats.Photo.Quality]
+    let ratiosByQuality: [[String]]
+    let initialQualityRow: Int
+    let initialRatioRow: Int
+
+    init(formats: [ConsoleCaptureFormats.Photo], current: ConsoleCaptureFormats.Photo?) {
+        self.formats = formats
+        self.current = current
+        let qualityList = ConsoleCaptureFormats.Photo.Quality.allCases.filter { quality in
+            formats.contains { $0.quality == quality }
+        }
+        self.qualities = qualityList
+        let grouped: [[String]] = qualityList.map { quality in
+            var seen: Set<String> = []
+            return formats.filter { $0.quality == quality }.compactMap { format in
+                seen.insert(format.ratio).inserted ? format.ratio : nil
             }
         }
-        .onChange(of: ratios) { _, values in
-            if !values.contains(ratio), let first = values.first { ratio = first }
-        }
-        // 关掉实况后的轻提示在主界面；收起尺寸面板以免挡住。
-        .onChange(of: camera.parameters?.livePhoto) { wasLive, isLive in
-            if wasLive == true, isLive == false { dismiss() }
+        self.ratiosByQuality = grouped
+        let initial = current ?? formats.first
+        let qIndex = initial.flatMap { format in qualityList.firstIndex(of: format.quality) } ?? 0
+        self.initialQualityRow = qIndex
+        if let initial, grouped.indices.contains(qIndex),
+           let rIndex = grouped[qIndex].firstIndex(of: initial.ratio) {
+            self.initialRatioRow = rIndex
+        } else {
+            self.initialRatioRow = 0
         }
     }
 
-    private func column<Content: View>(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: 4) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            content()
+    func resolve(qualityRow: Int, ratioRow: Int) -> ConsoleCaptureFormats.Photo? {
+        guard qualities.indices.contains(qualityRow) else { return nil }
+        let quality = qualities[qualityRow]
+        let ratios = ratiosByQuality[qualityRow]
+        if ratios.indices.contains(ratioRow) {
+            let ratio = ratios[ratioRow]
+            if let exact = formats.first(where: { $0.quality == quality && $0.ratio == ratio }) {
+                return exact
+            }
         }
-        .frame(maxWidth: .infinity)
+        return formats.first { $0.quality == quality }
     }
 
-    /// 切换画质时尽量保留原比例；该画质没有该比例则落到同画质第一项。
-    private func preferredRatio(keeping ratio: String, quality: ConsoleCaptureFormats.Photo.Quality) -> String {
-        let matches = draft.formats.filter { $0.quality == quality }
-        if matches.contains(where: { $0.ratio == ratio }) { return ratio }
-        return matches.first?.ratio ?? ratio
+    func preferredRatioRow(fromQualityRow oldQuality: Int, oldRatioRow: Int, toQualityRow newQuality: Int) -> Int {
+        guard ratiosByQuality.indices.contains(newQuality) else { return 0 }
+        let oldRatios = ratiosByQuality.indices.contains(oldQuality) ? ratiosByQuality[oldQuality] : []
+        let kept = oldRatios.indices.contains(oldRatioRow) ? oldRatios[oldRatioRow] : nil
+        if let kept, let index = ratiosByQuality[newQuality].firstIndex(of: kept) {
+            return index
+        }
+        return 0
+    }
+}
+
+/// 照片画面尺寸双栏：左栏标准/超清，右栏比例。
+/// 滚轮完全由原生 UIPickerView 持有，绝不被 SwiftUI 状态回写或打断；完成或下滑收起时以 UI 当前停留行为准写入。
+private struct PhotoSizeSheet: View, Equatable {
+    let draft: PhotoSizeDraft
+    let commit: (UInt64) -> Void
+    let dismiss: () -> Void
+    @State private var picker = DualWheelPicker.Controller()
+    @State private var cancelled = false
+    @State private var didCommit = false
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.draft.id == rhs.draft.id
     }
 
-    private func apply(quality: ConsoleCaptureFormats.Photo.Quality, ratio: String) {
-        self.quality = quality
-        self.ratio = ratio
-        guard let format = draft.formats.first(where: { $0.quality == quality && $0.ratio == ratio })
-                ?? draft.formats.first(where: { $0.quality == quality }) else { return }
-        if format.ratio != ratio { self.ratio = format.ratio }
-        camera.setFormat(format.id)
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 4) {
+                HStack(spacing: 0) {
+                    Text("console.format.quality")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                    Text("console.format.ratio")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+                .padding(.top, 4)
+
+                DualWheelPicker(
+                    controller: picker,
+                    mode: .leftDrivesRight(
+                        leftItems: draft.qualities.map(ConsoleFormatControls.qualityLabel),
+                        rightItems: { row in
+                            draft.ratiosByQuality.indices.contains(row) ? draft.ratiosByQuality[row] : []
+                        },
+                        preferredRightRow: { oldLeft, oldRight, newLeft in
+                            draft.preferredRatioRow(fromQualityRow: oldLeft, oldRatioRow: oldRight, toQualityRow: newLeft)
+                        }
+                    ),
+                    initialLeftRow: draft.initialQualityRow,
+                    initialRightRow: draft.initialRatioRow
+                )
+                .frame(maxWidth: .infinity)
+                .frame(height: 216)
+            }
+            .padding(.horizontal, 8)
+            .navigationTitle("console.format.frameSize")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("common.cancel") {
+                        cancelled = true
+                        dismiss()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("common.done") {
+                        commitIfNeeded()
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.height(310)])
+        .presentationDragIndicator(.visible)
+        .presentationContentInteraction(.scrolls)
+        .tint(Palette.accent)
+        .onDisappear {
+            if !cancelled { commitIfNeeded() }
+        }
+    }
+
+    private func commitIfNeeded() {
+        guard !didCommit else { return }
+        didCommit = true
+        let (qualityRow, ratioRow) = picker.currentSelection() ?? (draft.initialQualityRow, draft.initialRatioRow)
+        guard let choice = draft.resolve(qualityRow: qualityRow, ratioRow: ratioRow),
+              choice.id != draft.current?.id else { return }
+        commit(choice.id)
+    }
+}
+
+/// 原生双栏 UIPickerView：初始化后不再接受 SwiftUI 状态回写，彻底避免外部刷新或手势惯性被撤回。
+private struct DualWheelPicker: UIViewRepresentable {
+    enum DependencyMode {
+        case leftDrivesRight(
+            leftItems: [String],
+            rightItems: (Int) -> [String],
+            preferredRightRow: (_ oldLeft: Int, _ oldRight: Int, _ newLeft: Int) -> Int
+        )
+        case rightDrivesLeft(
+            rightItems: [String],
+            leftItems: (Int) -> [String],
+            preferredLeftRow: (_ oldRight: Int, _ oldLeft: Int, _ newRight: Int) -> Int
+        )
+    }
+
+    final class Controller {
+        fileprivate var readSelection: (() -> (Int, Int))?
+        fileprivate var lastKnownSelection: (Int, Int)?
+
+        func currentSelection() -> (Int, Int)? {
+            if let live = readSelection?() {
+                lastKnownSelection = live
+                return live
+            }
+            return lastKnownSelection
+        }
+    }
+
+    let controller: Controller
+    let mode: DependencyMode
+    let initialLeftRow: Int
+    let initialRightRow: Int
+    var leftWidthFraction: CGFloat = 0.5
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            controller: controller,
+            mode: mode,
+            initialLeftRow: initialLeftRow,
+            initialRightRow: initialRightRow,
+            leftWidthFraction: leftWidthFraction
+        )
+    }
+
+    func makeUIView(context: Context) -> UIPickerView {
+        let picker = UIPickerView()
+        picker.dataSource = context.coordinator
+        picker.delegate = context.coordinator
+        picker.overrideUserInterfaceStyle = .dark
+        let left = context.coordinator.leftRow
+        let right = context.coordinator.rightRow
+        picker.selectRow(left, inComponent: 0, animated: false)
+        picker.selectRow(right, inComponent: 1, animated: false)
+        controller.lastKnownSelection = (left, right)
+        controller.readSelection = { [weak picker, weak coordinator = context.coordinator] in
+            guard let picker, let coordinator else {
+                return controller.lastKnownSelection ?? (left, right)
+            }
+            return coordinator.snapshotSelection(from: picker)
+        }
+        return picker
+    }
+
+    func updateUIView(_ uiView: UIPickerView, context: Context) {
+        // 一切以 UIPickerView 当前停留行为准，禁止外部重绘回写选中行。
+    }
+
+    static func dismantleUIView(_ uiView: UIPickerView, coordinator: Coordinator) {
+        coordinator.controller.lastKnownSelection = coordinator.snapshotSelection(from: uiView)
+        coordinator.controller.readSelection = nil
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIPickerView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? uiView.intrinsicContentSize.width,
+               height: proposal.height ?? 216)
+    }
+
+    final class Coordinator: NSObject, UIPickerViewDataSource, UIPickerViewDelegate {
+        let controller: Controller
+        let mode: DependencyMode
+        let leftWidthFraction: CGFloat
+        var leftRow: Int
+        var rightRow: Int
+        var currentLeftItems: [String]
+        var currentRightItems: [String]
+
+        init(
+            controller: Controller,
+            mode: DependencyMode,
+            initialLeftRow: Int,
+            initialRightRow: Int,
+            leftWidthFraction: CGFloat
+        ) {
+            self.controller = controller
+            self.mode = mode
+            self.leftWidthFraction = leftWidthFraction
+            switch mode {
+            case let .leftDrivesRight(leftItems, rightItems, _):
+                let clampedL = leftItems.isEmpty ? 0 : min(max(0, initialLeftRow), leftItems.count - 1)
+                let rightList = rightItems(clampedL)
+                let clampedR = rightList.isEmpty ? 0 : min(max(0, initialRightRow), rightList.count - 1)
+                self.currentLeftItems = leftItems
+                self.currentRightItems = rightList
+                self.leftRow = clampedL
+                self.rightRow = clampedR
+            case let .rightDrivesLeft(rightItems, leftItems, _):
+                let clampedR = rightItems.isEmpty ? 0 : min(max(0, initialRightRow), rightItems.count - 1)
+                let leftList = leftItems(clampedR)
+                let clampedL = leftList.isEmpty ? 0 : min(max(0, initialLeftRow), leftList.count - 1)
+                self.currentLeftItems = leftList
+                self.currentRightItems = rightItems
+                self.leftRow = clampedL
+                self.rightRow = clampedR
+            }
+        }
+
+        func snapshotSelection(from picker: UIPickerView) -> (Int, Int) {
+            switch mode {
+            case .leftDrivesRight:
+                let currentLeft = clampedLeft(picker.selectedRow(inComponent: 0))
+                if currentLeft != leftRow {
+                    let syncedRight = syncRightColumn(on: picker, forLeft: currentLeft, animated: false)
+                    controller.lastKnownSelection = (currentLeft, syncedRight)
+                    return (currentLeft, syncedRight)
+                }
+                let currentRight = clampedRight(picker.selectedRow(inComponent: 1))
+                rightRow = currentRight
+                controller.lastKnownSelection = (currentLeft, currentRight)
+                return (currentLeft, currentRight)
+            case .rightDrivesLeft:
+                let currentRight = clampedRight(picker.selectedRow(inComponent: 1))
+                if currentRight != rightRow {
+                    let syncedLeft = syncLeftColumn(on: picker, forRight: currentRight, animated: false)
+                    controller.lastKnownSelection = (syncedLeft, currentRight)
+                    return (syncedLeft, currentRight)
+                }
+                let currentLeft = clampedLeft(picker.selectedRow(inComponent: 0))
+                leftRow = currentLeft
+                controller.lastKnownSelection = (currentLeft, currentRight)
+                return (currentLeft, currentRight)
+            }
+        }
+
+        func clampedLeft(_ row: Int) -> Int {
+            guard !currentLeftItems.isEmpty else { return 0 }
+            return min(max(0, row), currentLeftItems.count - 1)
+        }
+
+        func clampedRight(_ row: Int) -> Int {
+            guard !currentRightItems.isEmpty else { return 0 }
+            return min(max(0, row), currentRightItems.count - 1)
+        }
+
+        @discardableResult
+        func syncRightColumn(on picker: UIPickerView, forLeft nextLeft: Int, animated: Bool) -> Int {
+            guard case let .leftDrivesRight(_, rightItemsProvider, preferredRightRow) = mode else { return rightRow }
+            let oldLeft = leftRow
+            let oldRight = clampedRight(picker.selectedRow(inComponent: 1))
+            leftRow = nextLeft
+            currentRightItems = rightItemsProvider(nextLeft)
+            let nextRight = clampedRight(preferredRightRow(oldLeft, oldRight, nextLeft))
+            rightRow = nextRight
+            picker.reloadComponent(1)
+            picker.selectRow(nextRight, inComponent: 1, animated: animated)
+            return nextRight
+        }
+
+        @discardableResult
+        func syncLeftColumn(on picker: UIPickerView, forRight nextRight: Int, animated: Bool) -> Int {
+            guard case let .rightDrivesLeft(_, leftItemsProvider, preferredLeftRow) = mode else { return leftRow }
+            let oldRight = rightRow
+            let oldLeft = clampedLeft(picker.selectedRow(inComponent: 0))
+            rightRow = nextRight
+            currentLeftItems = leftItemsProvider(nextRight)
+            let nextLeft = clampedLeft(preferredLeftRow(oldRight, oldLeft, nextRight))
+            leftRow = nextLeft
+            picker.reloadComponent(0)
+            picker.selectRow(nextLeft, inComponent: 0, animated: animated)
+            return nextLeft
+        }
+
+        func numberOfComponents(in pickerView: UIPickerView) -> Int { 2 }
+
+        func pickerView(_ pickerView: UIPickerView, numberOfRowsInComponent component: Int) -> Int {
+            component == 0 ? currentLeftItems.count : currentRightItems.count
+        }
+
+        func pickerView(_ pickerView: UIPickerView, widthForComponent component: Int) -> CGFloat {
+            let available = max(pickerView.bounds.width - 28, 220)
+            let left = floor(available * leftWidthFraction)
+            return component == 0 ? left : max(available - left, 72)
+        }
+
+        func pickerView(_ pickerView: UIPickerView, viewForRow row: Int, forComponent component: Int,
+                        reusing view: UIView?) -> UIView {
+            let label = (view as? UILabel) ?? UILabel()
+            label.textAlignment = .center
+            label.font = .monospacedDigitSystemFont(ofSize: 18, weight: .regular)
+            label.textColor = .white
+            label.adjustsFontSizeToFitWidth = true
+            label.minimumScaleFactor = 0.75
+            if component == 0, currentLeftItems.indices.contains(row) {
+                label.text = currentLeftItems[row]
+            } else if component == 1, currentRightItems.indices.contains(row) {
+                label.text = currentRightItems[row]
+            } else {
+                label.text = nil
+            }
+            return label
+        }
+
+        func pickerView(_ pickerView: UIPickerView, rowHeightForComponent component: Int) -> CGFloat { 36 }
+
+        func pickerView(_ pickerView: UIPickerView, didSelectRow row: Int, inComponent component: Int) {
+            switch mode {
+            case .leftDrivesRight:
+                if component == 0 {
+                    let nextLeft = clampedLeft(row)
+                    if nextLeft != leftRow {
+                        syncRightColumn(on: pickerView, forLeft: nextLeft, animated: true)
+                    }
+                } else {
+                    rightRow = clampedRight(row)
+                }
+            case .rightDrivesLeft:
+                if component == 1 {
+                    let nextRight = clampedRight(row)
+                    if nextRight != rightRow {
+                        syncLeftColumn(on: pickerView, forRight: nextRight, animated: true)
+                    }
+                } else {
+                    leftRow = clampedLeft(row)
+                }
+            }
+            controller.lastKnownSelection = (leftRow, rightRow)
+        }
     }
 }

@@ -14,6 +14,8 @@
 
 "activity.camera.recording" = "正在录像…";
 
+"activity.camera.trajectory" = "正在轨迹延时拍摄…";
+
 "activity.camera.saving %@ %@" = "正在保存到相册 %1$@/%2$@";
 
 "activity.camera.savingNow" = "正在保存";
@@ -215,6 +217,8 @@
 "console.format.fps %@" = "%1$@ 帧/秒";
 
 "console.format.frameRate" = "帧率";
+
+"console.format.frameSize" = "画面尺寸";
 
 "console.format.photoFormat" = "照片格式";
 
@@ -688,7 +692,7 @@
 
 "settings.news.title" = "查看声明";
 
-"features.trajectoryDelay.detail" = "设置云台轨迹，按固定间隔拍摄";
+"features.trajectoryDelay.detail" = "在定点延迟上叠加云台自动轨迹，逐段设定移动时长";
 
 "features.trajectoryDelay.title" = "轨迹延时";
 
@@ -698,33 +702,48 @@
 
 
 "tab.settings" = "设置";
-"trajectory.photoSettings" = "准备拍照参数";
 "trajectory.point.add" = "添加关键点";
-"trajectory.point.actions" = "关键点";
 "trajectory.point.go" = "转到此点";
 "trajectory.point.update" = "使用当前位置";
 "trajectory.point.delete" = "删除关键点";
 "trajectory.point.number %lld" = "关键点 %lld";
-"trajectory.interval %lld" = "每 %lld 秒";
-"trajectory.interval.title" = "拍摄间隔";
-"trajectory.seconds %lld" = "%lld 秒";
-"trajectory.duration" = "拍摄时长（分钟）";
-"trajectory.timing.title" = "拍摄节奏";
-"trajectory.timing.hint" = "时长可设为 1 至 1440 分钟。曝光和云台移动可能延长实际拍摄时间。";
-"trajectory.estimate %@ %lld" = "约 %@ · %lld 张";
+"trajectory.point.header %lld %lld %lld" = "关键点 %lld · 偏航 %lld° · 俯仰 %lld°";
+"trajectory.guide.empty" = "构图后添加第 1 个关键点";
+"trajectory.guide.onePoint" = "再添加 1 个关键点即可设置路段时长";
+"trajectory.totalDuration %@" = "总时长 %@";
+"trajectory.outputEstimate %@" = "· 成片约 %@";
+"trajectory.clear.title" = "清空路径";
+"trajectory.clear.confirm" = "清空";
+"trajectory.clear.message" = "将删除当前所有关键点和路段时长设置。";
+"trajectory.segment.label %lld %lld" = "关键点 %lld 到关键点 %lld 的移动时长";
+"trajectory.segment.title %lld %lld" = "点 %lld → 点 %lld 时长";
+"trajectory.segment.presets" = "快捷时长";
+"trajectory.segment.custom" = "精确时长";
+"trajectory.segment.outputTitle" = "本段预计成片";
+"trajectory.segment.fastHint" = "云台转动幅度较大，建议适当加长本段时长以保证画面平稳。";
+"trajectory.segment.invalidHint" = "时长至少为 1 秒。";
+"trajectory.segment.applyAll" = "应用到全部路段";
+"trajectory.wheel.hours" = "时";
+"trajectory.wheel.minutes" = "分";
+"trajectory.wheel.seconds" = "秒";
+"trajectory.unit.hours %lld" = "%lld小时";
+"trajectory.unit.minutes %lld" = "%lld分";
+"trajectory.unit.seconds %lld" = "%lld秒";
+"trajectory.unit.secondsText %@" = "%@秒";
 "trajectory.preview" = "预演";
-"trajectory.start" = "开始拍摄";
+"trajectory.start" = "开始录制";
 "trajectory.stop" = "停止";
 "trajectory.stopping" = "正在停止…";
-"trajectory.preview.progress %lld %lld" = "正在预演关键点 %lld/%lld";
-"trajectory.capture.progress %lld %lld" = "已拍 %lld/%lld 张";
+"trajectory.status.movingToStart" = "正在前往起点…";
+"trajectory.preview.progress %lld %lld" = "正在预演 · 关键点 %lld/%lld";
+"trajectory.recording.segment %lld %lld" = "路段 %lld/%lld";
 "trajectory.preview.complete" = "预演完成";
 "trajectory.preview.stopped" = "预演已停止";
-"trajectory.capture.complete %lld" = "拍摄完成 · 已在相机保存 %lld 张";
-"trajectory.capture.stopped %lld" = "已停止 · 完成 %lld 张";
-"trajectory.capture.interrupted %lld %@" = "拍摄中断 · 已完成 %lld 张 · %@";
+"trajectory.capture.complete %@" = "录制完成 · 共 %@，视频已保存在相机";
+"trajectory.capture.stopped %@" = "已停止录制 · 已录 %@";
+"trajectory.capture.interrupted %@ %@" = "录制中断 · 已录 %@ · %@";
 "trajectory.connectionLost" = "相机连接中断";
-"trajectory.intervalTooShort" = "请将拍摄间隔设得比快门时间长。";
+"trajectory.recordingStopped" = "相机端已停止录制";
 "trajectory.otherCamera" = "这些关键点属于另一台相机。";
 
 "console.lapse.speed" = "移动延时倍率";

@@ -10,6 +10,13 @@ struct ConsoleZoomControls: View {
     let limits: ConsoleZoom
     let gestureActive: GestureState<Bool>
     @State private var drag: Drag?
+    @State private var dragAxis: DragAxis?
+    @State private var feedbackFactor: Double?
+    @GestureState private var dragInFlight = false
+
+    private enum DragAxis {
+        case horizontal, vertical
+    }
 
     var body: some View {
         let scale = Scale(limits)
@@ -74,20 +81,46 @@ struct ConsoleZoomControls: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .updating(gestureActive) { _, active, _ in
-                    if enabled { active = true }
+            .simultaneousGesture(SpatialTapGesture()
+                .onEnded { value in
+                    guard enabled, dragAxis == nil, drag == nil else { return }
+                    let position = (Double(value.location.x) - inset) / span
+                    let factor = scale.factor(at: position, snap: Self.tapSnapRadius / span)
+                    feedbackFactor = factor
+                    camera.setZoom(factor)
+                })
+            .simultaneousGesture(DragGesture(minimumDistance: 8)
+                .updating($dragInFlight) { _, active, _ in
+                    active = true
+                }
+                .updating(gestureActive) { value, active, _ in
+                    guard enabled else { return }
+                    if active { return }
+                    if Self.isHorizontalDrag(value) { active = true }
                 }
                 .onChanged { value in
                     guard enabled else { return }
+                    if dragAxis == nil {
+                        let dx = abs(value.translation.width)
+                        let dy = abs(value.translation.height)
+                        guard max(dx, dy) >= 8 else { return }
+                        dragAxis = Self.isHorizontalDrag(value) ? .horizontal : .vertical
+                    }
+                    guard dragAxis == .horizontal else { return }
                     let position = (Double(value.location.x) - inset) / span
-                    follow(scale.factor(at: position, snap: Self.tapSnap(value) / span), preview: true)
+                    follow(scale.factor(at: position), preview: true)
                 }
                 .onEnded { value in
-                    guard enabled else { return }
+                    let wasHorizontal = dragAxis == .horizontal
+                    dragAxis = nil
+                    guard enabled, wasHorizontal else {
+                        drag = nil
+                        return
+                    }
                     let position = (Double(value.location.x) - inset) / span
-                    let factor = scale.factor(at: position, snap: Self.tapSnap(value) / span)
+                    let factor = scale.factor(at: position)
                     drag = Drag(factor: factor, lastSend: drag?.lastSend)
+                    feedbackFactor = factor
                     camera.setZoom(factor)
                     drag = nil
                 })
@@ -101,6 +134,12 @@ struct ConsoleZoomControls: View {
         .transaction { $0.animation = nil }
         .task(id: gestureActive.wrappedValue) {
             if !gestureActive.wrappedValue { drag = nil }
+        }
+        .onChange(of: dragInFlight) { _, active in
+            if !active {
+                dragAxis = nil
+                drag = nil
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("console.settings.zoom")
@@ -123,15 +162,20 @@ struct ConsoleZoomControls: View {
             }
         }
         .accessibilityIdentifier("console.zoom.fine")
-        .sensoryFeedback(trigger: drag?.factor) { previous, next in
+        .sensoryFeedback(trigger: feedbackFactor) { previous, next in
             guard let next, next != previous else { return nil }
             return Self.feedback(for: next, stops: limits.stops)
         }
     }
 
-    /// 点按时吸到附近预设的半径；手指一拖开就不再吸附，±0.1、±0.2 才不会被吸走。
-    private static func tapSnap(_ value: DragGesture.Value) -> Double {
-        hypot(value.translation.width, value.translation.height) < 6 ? 18 : 0
+    /// 点按时吸到附近预设的半径。
+    private static let tapSnapRadius: Double = 18
+
+    /// 仅明显横向拖动才进入变焦，避免在 ScrollView 中上下滑动时误触发变焦。
+    private static func isHorizontalDrag(_ value: DragGesture.Value) -> Bool {
+        let dx = abs(value.translation.width)
+        let dy = abs(value.translation.height)
+        return dx >= 8 && dx > dy * 1.25
     }
 
     /// 预设点给明确一击，两侧 0.1 和 0.2 各轻震一下。
@@ -156,6 +200,7 @@ struct ConsoleZoomControls: View {
             camera.setZoom(factor, duringDrag: preview)
         }
         drag = editing
+        feedbackFactor = factor
     }
 
     private func stopLabel(_ factor: Double) -> String {
