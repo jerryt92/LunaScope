@@ -42,6 +42,7 @@ struct ConsoleExposureControls<CaptureControl: View>: View {
 
     private var hasAdjustableParameter: Bool {
         ExposureParameter.allCases.contains { $0.canAdjust(on: camera) }
+            || camera.visibleImageControl(id: "filter") != nil
     }
 }
 
@@ -97,13 +98,18 @@ private struct ExposureSheet<CaptureControl: View>: View {
     @State private var selection: SheetSelection?
 
     private var active: SheetSelection {
-        if camera.exposureControlMode != .professional { return .parameter(.bias) }
+        if camera.exposureControlMode != .professional {
+            if selection == .image("filter"), camera.visibleImageControl(id: "filter") != nil {
+                return .image("filter")
+            }
+            return .parameter(.bias)
+        }
         return selection ?? .parameter(.bias)
     }
 
-    /// 测光和对焦已在曝光项里，这里只追加 JSON 里的其余画面项。
+    /// 测光和对焦已在曝光项里，滤镜强度内嵌在滤镜页内，这里只追加其余画面项。
     private var imageControls: [ConsoleCameraProfile.ImageControl] {
-        camera.visibleImageControls().filter { $0.id != "focus" && $0.id != "metering" }
+        camera.visibleImageControls().filter { $0.id != "focus" && $0.id != "metering" && $0.id != "filterStrength" }
     }
 
     var body: some View {
@@ -223,6 +229,11 @@ private struct ExposureSheet<CaptureControl: View>: View {
                     withAnimation(.snappy) { proxy.scrollTo(active) }
                 }
             }
+        } else if let filterControl = camera.visibleImageControl(id: "filter") {
+            HStack(spacing: 6) {
+                parameterButton(.bias)
+                imageButton(filterControl)
+            }
         } else {
             parameterLabel(.bias)
                 .accessibilityElement(children: .combine)
@@ -299,8 +310,12 @@ private struct ExposureSheet<CaptureControl: View>: View {
         case .image(let id):
             if let control = camera.visibleImageControl(id: id) {
                 let current = camera.parameters?.imageValue(id: control.id)
-                optionButtons(camera.imageChoiceValues(for: control), current: current,
-                              label: control.choiceLabel) { camera.setImageControl(control, value: $0) }
+                if control.id == "filter" {
+                    filterEditor(control: control, current: current)
+                } else {
+                    optionButtons(camera.imageChoiceValues(for: control), current: current,
+                                  label: control.choiceLabel) { camera.setImageControl(control, value: $0) }
+                }
             }
         case .parameter(.bias):
             let values = ConsoleParameters.exposureBiasChoices
@@ -336,6 +351,27 @@ private struct ExposureSheet<CaptureControl: View>: View {
             guard choices.indices.contains(index) else { return }
             apply(choices[index])
         }
+    }
+
+    private func filterEditor(control: ConsoleCameraProfile.ImageControl, current: UInt64?) -> some View {
+        let choices = camera.imageChoiceValues(for: control)
+        let strengthControl = current != nil ? camera.visibleImageControl(id: "filterStrength") : nil
+        let strengthChoices = strengthControl.map { camera.imageChoiceValues(for: $0) } ?? []
+        return ConsoleFilterPickerView(
+            control: control,
+            choices: choices,
+            current: current,
+            strengthControl: strengthControl,
+            strengthChoices: strengthChoices,
+            currentStrength: camera.parameters?.filterStrength,
+            enabled: camera.canEditShootingSettings && current != nil,
+            selectFilter: { camera.setImageControl(control, value: $0) },
+            selectStrength: { level in
+                if let strengthControl { camera.setImageControl(strengthControl, value: level) }
+            }
+        )
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 84)
     }
 
     private func optionButtons<Value: Hashable>(_ choices: [Value], current: Value?,

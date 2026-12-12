@@ -62,7 +62,7 @@ struct ConsoleFormatControls: View {
         }
     }
 
-    /// 照片模式下的「画面尺寸」：原生双栏滚轮，快速滑动不被外部刷新打断，完成或收起时以 UI 当前行为准写入。
+    /// 照片模式下的「画面尺寸」：原生双栏滚轮，滚动即实时预览，快速滑动不被外部刷新打断，完成或收起时以 UI 当前行为准写入。
     private var photoSizeControl: some View {
         let photos = camera.cameraProfile?.photoFormats ?? []
         let current = photos.first { $0.id == camera.parameters?.format }
@@ -83,7 +83,7 @@ struct ConsoleFormatControls: View {
         .onChange(of: camera.connected) { if !camera.connected { photoSizeSelection = nil } }
     }
 
-    /// 视频类模式下的「画面尺寸」：原生双栏滚轮（左分辨率、右比例），快速滑动不被外部刷新打断，完成或收起时以 UI 当前行为准写入。
+    /// 视频类模式下的「画面尺寸」：原生双栏滚轮（左分辨率、右比例），滚动即实时预览，快速滑动不被外部刷新打断；外面仅展示括号内的清晰度档位与比例。
     private var videoSizeControl: some View {
         let formats = videoFormats
         let current = currentVideo
@@ -91,7 +91,7 @@ struct ConsoleFormatControls: View {
             videoSizeSelection = VideoSizeDraft(formats: formats, current: current)
         } label: {
             ConsoleMenuLabel(title: "console.format.frameSize",
-                             value: current.map { "\(Self.resolutionLabel(width: $0.width, height: $0.height)) · \($0.aspectLabel)" })
+                             value: current.map { "\(Self.resolutionTierTag(width: $0.width, height: $0.height)) · \($0.aspectLabel)" })
         }
         .buttonStyle(.plain)
         .disabled(!camera.canEditShootingSettings || formats.isEmpty)
@@ -299,8 +299,15 @@ private struct VideoSizeDraft: Identifiable {
     }
 }
 
+/// 记录尺寸面板的实时预览与收起提交状态，不触发 SwiftUI 重绘，避免打断滚轮。
+private final class SizeSheetSession {
+    var didApplyLive = false
+    var cancelled = false
+    var didCommitFinal = false
+}
+
 /// 视频画面尺寸双栏：左栏分辨率（像素 + 括号 K/P），右栏画面比例。
-/// 滚轮完全由原生 UIPickerView 持有，绝不被 SwiftUI 状态回写或打断；完成或下滑收起时以 UI 当前停留行为准写入。
+/// 滚轮完全由原生 UIPickerView 持有，绝不被 SwiftUI 状态回写或打断；滚动停稳即实时下发预览，完成或下滑收起时以 UI 当前停留行为准写入。
 private struct VideoSizeSheet: View, Equatable {
     private static let leftWidthFraction: CGFloat = 0.68
 
@@ -308,8 +315,7 @@ private struct VideoSizeSheet: View, Equatable {
     let commit: (UInt64) -> Void
     let dismiss: () -> Void
     @State private var picker = DualWheelPicker.Controller()
-    @State private var cancelled = false
-    @State private var didCommit = false
+    @State private var session = SizeSheetSession()
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.draft.id == rhs.draft.id
@@ -347,7 +353,8 @@ private struct VideoSizeSheet: View, Equatable {
                     ),
                     initialLeftRow: draft.initialSizeRow,
                     initialRightRow: draft.initialRatioRow,
-                    leftWidthFraction: Self.leftWidthFraction
+                    leftWidthFraction: Self.leftWidthFraction,
+                    onSelect: applyLive(sizeRow:ratioRow:)
                 )
                 .frame(maxWidth: .infinity)
                 .frame(height: 216)
@@ -358,33 +365,44 @@ private struct VideoSizeSheet: View, Equatable {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("common.cancel") {
-                        cancelled = true
+                        session.cancelled = true
+                        if session.didApplyLive, let original = draft.current?.rawValue {
+                            commit(original)
+                        }
                         dismiss()
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("common.done") {
-                        commitIfNeeded()
+                        commitFinalIfNeeded()
                         dismiss()
                     }
                 }
             }
         }
+        .preferredColorScheme(.dark)
         .presentationDetents([.height(310)])
         .presentationDragIndicator(.visible)
         .presentationContentInteraction(.scrolls)
         .tint(Palette.accent)
         .onDisappear {
-            if !cancelled { commitIfNeeded() }
+            if !session.cancelled { commitFinalIfNeeded() }
         }
     }
 
-    private func commitIfNeeded() {
-        guard !didCommit else { return }
-        didCommit = true
+    private func applyLive(sizeRow: Int, ratioRow: Int) {
+        guard !session.cancelled,
+              let choice = draft.resolve(sizeRow: sizeRow, ratioRow: ratioRow) else { return }
+        session.didApplyLive = true
+        commit(choice.rawValue)
+    }
+
+    private func commitFinalIfNeeded() {
+        guard !session.didCommitFinal else { return }
+        session.didCommitFinal = true
         let (sizeRow, ratioRow) = picker.currentSelection() ?? (draft.initialSizeRow, draft.initialRatioRow)
-        guard let choice = draft.resolve(sizeRow: sizeRow, ratioRow: ratioRow),
-              choice.rawValue != draft.current?.rawValue else { return }
+        guard let choice = draft.resolve(sizeRow: sizeRow, ratioRow: ratioRow) else { return }
+        guard session.didApplyLive || choice.rawValue != draft.current?.rawValue else { return }
         commit(choice.rawValue)
     }
 }
@@ -449,14 +467,13 @@ private struct PhotoSizeDraft: Identifiable {
 }
 
 /// 照片画面尺寸双栏：左栏标准/超清，右栏比例。
-/// 滚轮完全由原生 UIPickerView 持有，绝不被 SwiftUI 状态回写或打断；完成或下滑收起时以 UI 当前停留行为准写入。
+/// 滚轮完全由原生 UIPickerView 持有，绝不被 SwiftUI 状态回写或打断；滚动停稳即实时下发预览，完成或下滑收起时以 UI 当前停留行为准写入。
 private struct PhotoSizeSheet: View, Equatable {
     let draft: PhotoSizeDraft
     let commit: (UInt64) -> Void
     let dismiss: () -> Void
     @State private var picker = DualWheelPicker.Controller()
-    @State private var cancelled = false
-    @State private var didCommit = false
+    @State private var session = SizeSheetSession()
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.draft.id == rhs.draft.id
@@ -489,7 +506,8 @@ private struct PhotoSizeSheet: View, Equatable {
                         }
                     ),
                     initialLeftRow: draft.initialQualityRow,
-                    initialRightRow: draft.initialRatioRow
+                    initialRightRow: draft.initialRatioRow,
+                    onSelect: applyLive(qualityRow:ratioRow:)
                 )
                 .frame(maxWidth: .infinity)
                 .frame(height: 216)
@@ -500,33 +518,44 @@ private struct PhotoSizeSheet: View, Equatable {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("common.cancel") {
-                        cancelled = true
+                        session.cancelled = true
+                        if session.didApplyLive, let original = draft.current?.id {
+                            commit(original)
+                        }
                         dismiss()
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("common.done") {
-                        commitIfNeeded()
+                        commitFinalIfNeeded()
                         dismiss()
                     }
                 }
             }
         }
+        .preferredColorScheme(.dark)
         .presentationDetents([.height(310)])
         .presentationDragIndicator(.visible)
         .presentationContentInteraction(.scrolls)
         .tint(Palette.accent)
         .onDisappear {
-            if !cancelled { commitIfNeeded() }
+            if !session.cancelled { commitFinalIfNeeded() }
         }
     }
 
-    private func commitIfNeeded() {
-        guard !didCommit else { return }
-        didCommit = true
+    private func applyLive(qualityRow: Int, ratioRow: Int) {
+        guard !session.cancelled,
+              let choice = draft.resolve(qualityRow: qualityRow, ratioRow: ratioRow) else { return }
+        session.didApplyLive = true
+        commit(choice.id)
+    }
+
+    private func commitFinalIfNeeded() {
+        guard !session.didCommitFinal else { return }
+        session.didCommitFinal = true
         let (qualityRow, ratioRow) = picker.currentSelection() ?? (draft.initialQualityRow, draft.initialRatioRow)
-        guard let choice = draft.resolve(qualityRow: qualityRow, ratioRow: ratioRow),
-              choice.id != draft.current?.id else { return }
+        guard let choice = draft.resolve(qualityRow: qualityRow, ratioRow: ratioRow) else { return }
+        guard session.didApplyLive || choice.id != draft.current?.id else { return }
         commit(choice.id)
     }
 }
@@ -564,6 +593,7 @@ private struct DualWheelPicker: UIViewRepresentable {
     let initialLeftRow: Int
     let initialRightRow: Int
     var leftWidthFraction: CGFloat = 0.5
+    let onSelect: (_ leftRow: Int, _ rightRow: Int) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -571,7 +601,8 @@ private struct DualWheelPicker: UIViewRepresentable {
             mode: mode,
             initialLeftRow: initialLeftRow,
             initialRightRow: initialRightRow,
-            leftWidthFraction: leftWidthFraction
+            leftWidthFraction: leftWidthFraction,
+            onSelect: onSelect
         )
     }
 
@@ -612,6 +643,7 @@ private struct DualWheelPicker: UIViewRepresentable {
         let controller: Controller
         let mode: DependencyMode
         let leftWidthFraction: CGFloat
+        let onSelect: (_ leftRow: Int, _ rightRow: Int) -> Void
         var leftRow: Int
         var rightRow: Int
         var currentLeftItems: [String]
@@ -622,11 +654,13 @@ private struct DualWheelPicker: UIViewRepresentable {
             mode: DependencyMode,
             initialLeftRow: Int,
             initialRightRow: Int,
-            leftWidthFraction: CGFloat
+            leftWidthFraction: CGFloat,
+            onSelect: @escaping (_ leftRow: Int, _ rightRow: Int) -> Void
         ) {
             self.controller = controller
             self.mode = mode
             self.leftWidthFraction = leftWidthFraction
+            self.onSelect = onSelect
             switch mode {
             case let .leftDrivesRight(leftItems, rightItems, _):
                 let clampedL = leftItems.isEmpty ? 0 : min(max(0, initialLeftRow), leftItems.count - 1)
@@ -766,6 +800,7 @@ private struct DualWheelPicker: UIViewRepresentable {
                 }
             }
             controller.lastKnownSelection = (leftRow, rightRow)
+            onSelect(leftRow, rightRow)
         }
     }
 }

@@ -1560,7 +1560,7 @@ final class CameraController {
         enqueueParameters(changes, title: String(localized: "console.error.setting"),
                           coalesceKey: "color") { commands, isCurrent in
             let request = try LunaProtocol.setColorMode(color, functionMode: mode.functionMode.rawValue)
-            return try await commands.write(request, in: mode, options: [35],
+            return try await commands.write(request, in: mode, options: [35, 18, 104],
                                             isCurrent: isCurrent) { $0.color == color.rawValue }
         }
     }
@@ -1616,7 +1616,8 @@ final class CameraController {
         enqueueParameters(changes, title: String(localized: "console.error.setting"),
                           coalesceKey: control.id) { commands, isCurrent in
             let request = try LunaProtocol.setPhotographyValue(type, value, functionMode: mode.functionMode.rawValue)
-            return try await commands.write(request, in: mode, options: [control.option],
+            let readOptions: [UInt32] = control.id == "filter" ? [18, 104] : [control.option]
+            return try await commands.write(request, in: mode, options: readOptions,
                                             isCurrent: isCurrent) { $0.imageValue(id: control.id) == value }
         }
     }

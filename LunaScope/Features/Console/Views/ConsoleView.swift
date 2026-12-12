@@ -878,9 +878,9 @@ struct ConsoleView: View {
         .frame(width: Layout.shutterWidth, height: Layout.shutterHeight)
     }
 
-    /// 顶部配置栏槽位。手动面板里已有的项不再排到外面；全景没有手动面板，对焦留在这里。
+    /// 顶部配置栏槽位。滤镜按机型配置仅在支持的模式（普通录像、普通拍照）展示；全景没有手动面板，对焦留在这里。
     private enum ParameterSlot: Hashable {
-        case mode, interval, format(ConsoleFormatControl), lapse(ConsoleLapseControl), exposure, focus, parameterSaves
+        case mode, interval, format(ConsoleFormatControl), lapse(ConsoleLapseControl), filter, exposure, focus, parameterSaves
     }
 
     private var parameterSlots: [ParameterSlot] {
@@ -890,6 +890,9 @@ struct ConsoleView: View {
         if let mode = camera.shootingMode {
             let lapseControls = ConsoleLapseControl.available(in: mode).filter { !trajectory || $0 != .duration }
             slots.append(contentsOf: lapseControls.map(ParameterSlot.lapse))
+        }
+        if camera.visibleImageControl(id: "filter") != nil {
+            slots.append(.filter)
         }
         if camera.shootingMode == .pano {
             if !camera.focusChoices.isEmpty { slots.append(.focus) }
@@ -958,6 +961,7 @@ struct ConsoleView: View {
         case .interval: continuousIntervalMenu
         case .format(let control): ConsoleFormatControls(camera: camera, control: control)
         case .lapse(let control): lapseMenu(control)
+        case .filter: filterMenu
         case .exposure:
             ConsoleExposureControls(camera: camera) {
                 if !trajectory {
@@ -1170,6 +1174,10 @@ struct ConsoleView: View {
         Button("console.gimbal.wake", systemImage: "sun.max", action: camera.wakeGimbal)
             .buttonStyle(.bordered)
             .accessibilityIdentifier("console.gimbal.wake")
+    }
+
+    private var filterMenu: some View {
+        ConsoleFilterControl(camera: camera)
     }
 
     private var focusMenu: some View {

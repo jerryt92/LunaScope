@@ -69,6 +69,8 @@ struct ConsoleCameraProfile: Decodable {
             case "saturation": String(localized: "console.settings.saturation")
             case "sharpness": String(localized: "console.settings.sharpness")
             case "color": String(localized: "console.settings.color")
+            case "filter": String(localized: "console.settings.filter")
+            case "filterStrength": String(localized: "console.settings.filterStrength")
             default: id
             }
         }
@@ -82,6 +84,8 @@ struct ConsoleCameraProfile: Decodable {
             case "saturation": "drop.fill"
             case "sharpness": "triangle"
             case "color": "paintpalette"
+            case "filter": "sparkles"
+            case "filterStrength": "dial.medium"
             default: "slider.horizontal.3"
             }
         }

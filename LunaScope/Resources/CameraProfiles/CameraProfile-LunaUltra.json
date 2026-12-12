@@ -219,6 +219,37 @@
       "modes": ["video", "pureVideo", "slowMotion", "timelapse", "timeShift"],
       "choices": [1, 5, 2],
       "default": 1
+    },
+    {
+      "id": "filter",
+      "option": 18,
+      "modes": ["video", "photo"],
+      "choices": [0, 15, 16, 36, 34, 26, 24, 38, 37],
+      "default": 0,
+      "labels": {
+        "0": "console.settings.filterStandard",
+        "15": "console.settings.filterLeicaNatural",
+        "16": "console.settings.filterLeicaVivid",
+        "36": "console.settings.filterLeicaChrome",
+        "34": "console.settings.filterPositiveFilm",
+        "26": "console.settings.filterGRF",
+        "24": "console.settings.filterNCFilm",
+        "38": "console.settings.filterFresh",
+        "37": "console.settings.filterCinematic"
+      }
+    },
+    {
+      "id": "filterStrength",
+      "option": 104,
+      "modes": ["video", "photo"],
+      "choices": [1, 2, 3],
+      "default": 2,
+      "labels": {
+        "1": "console.settings.filterStrengthLow",
+        "2": "console.settings.filterStrengthMedium",
+        "3": "console.settings.filterStrengthHigh"
+      },
+      "visibleWhen": { "id": "filter", "values": [34, 26, 24, 38, 37] }
     }
   ],
   "zoomStops": [1, 2, 3, 6, 12, 15],

@@ -112,8 +112,9 @@ public struct LunaPhotographySettings: Equatable, Sendable {
         exposureBiasTenths = types.contains(7) ? 0 : nil
         faceMetering = types.contains(46) ? false : nil
         timeShiftNormalSpeed = types.contains(57) ? false : nil
-        // 锐度和呼吸补偿的 0 是有效档，proto3 省略时按 0。
+        // 锐度、滤镜和呼吸补偿的 0 是有效档，proto3 省略时按 0。
         sharpness = types.contains(6) ? 0 : nil
+        filter = types.contains(18) ? 0 : nil
         breathingCompensation = types.contains(101) ? 0 : nil
         guard let nested = try outer.optionalBytes(2) else { return }
         let o = try ProtoMessage(nested)
@@ -124,7 +125,7 @@ public struct LunaPhotographySettings: Equatable, Sendable {
         sharpness = try u(6) ?? sharpness
         exposureBiasTenths = try u(7).map(ProtoMessage.unzigzag32) ?? exposureBiasTenths
         whiteBalancePreset = try u(13)
-        filter = try u(18)
+        filter = try u(18) ?? filter
         stillExposure = try o.optionalBytes(20).map(LunaExposure.init)
         videoExposure = try o.optionalBytes(21).map(LunaExposure.init)
         isoTopLimit = try u(24)

@@ -433,6 +433,10 @@
 
 "console.parameterSaves.field.color" = "色彩";
 
+"console.parameterSaves.field.filter" = "滤镜";
+
+"console.parameterSaves.field.filterStrength" = "滤镜强度";
+
 "console.parameterSaves.field.breathingCompensation" = "呼吸补偿";
 
 "console.parameterSaves.field.contrast" = "对比度";
@@ -491,6 +495,34 @@
 "console.settings.colorStandard" = "标准";
 
 "console.settings.colorVivid" = "鲜艳";
+
+"console.settings.filter" = "滤镜";
+
+"console.settings.filterStrength" = "滤镜强度";
+
+"console.settings.filterStandard" = "标准";
+
+"console.settings.filterLeicaNatural" = "徕卡自然";
+
+"console.settings.filterLeicaVivid" = "徕卡鲜艳";
+
+"console.settings.filterLeicaChrome" = "徕卡铬色";
+
+"console.settings.filterPositiveFilm" = "正片";
+
+"console.settings.filterGRF" = "GR-F";
+
+"console.settings.filterNCFilm" = "NC 胶片";
+
+"console.settings.filterFresh" = "清新";
+
+"console.settings.filterCinematic" = "电影感";
+
+"console.settings.filterStrengthLow" = "低";
+
+"console.settings.filterStrengthMedium" = "中";
+
+"console.settings.filterStrengthHigh" = "高";
 
 "console.settings.breathingCompensation" = "呼吸补偿";
 

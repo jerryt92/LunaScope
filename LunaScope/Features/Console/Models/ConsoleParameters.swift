@@ -179,7 +179,7 @@ struct ConsoleExposure: Codable, Equatable {
 
 /// 一组拍摄模式的参数。回读和界面选择分别保存，合并时只覆盖有值的字段。
 struct ConsoleParameters: Codable, Equatable {
-    static let optionTypes: [UInt32] = [3, 4, 6, 7, 20, 21, 24, 25, 31, 35, 39, 40, 46, 53, 93, 100, 101]
+    static let optionTypes: [UInt32] = [3, 4, 6, 7, 18, 20, 21, 24, 25, 31, 35, 39, 40, 46, 53, 93, 100, 101, 104]
     static let exposureBiasChoices = (-12...12).map { Int32((Double($0) * 10 / 3).rounded()) }
 
     let mode: ConsoleCaptureMode
@@ -192,6 +192,8 @@ struct ConsoleParameters: Codable, Equatable {
     var autofocus: UInt64?
     var zoom: Double?
     var color: UInt64?
+    var filter: UInt64?
+    var filterStrength: UInt64?
     var breathingCompensation: UInt64?
     var contrast: UInt64?
     var saturation: UInt64?
@@ -218,6 +220,8 @@ struct ConsoleParameters: Codable, Equatable {
         autofocus = changes.autofocus ?? autofocus
         zoom = changes.zoom ?? zoom
         color = changes.color ?? color
+        filter = changes.filter ?? filter
+        filterStrength = changes.filterStrength ?? filterStrength
         breathingCompensation = changes.breathingCompensation ?? breathingCompensation
         contrast = changes.contrast ?? contrast
         saturation = changes.saturation ?? saturation
@@ -252,6 +256,8 @@ struct ConsoleParameters: Codable, Equatable {
         if let autofocus = value.afMode { self.autofocus = autofocus }
         if let zoom = value.zoom, zoom.isFinite, zoom >= 1 { self.zoom = zoom }
         if let color = value.colorMode { self.color = color }
+        if let filter = value.filter { self.filter = filter }
+        if let filterStrength = value.filterStrength { self.filterStrength = filterStrength }
         if let breathingCompensation = value.breathingCompensation { self.breathingCompensation = breathingCompensation }
         if let contrast = value.contrast { self.contrast = contrast }
         if let saturation = value.saturation { self.saturation = saturation }
@@ -337,6 +343,10 @@ struct ConsoleParameters: Codable, Equatable {
                 continue
             }
         }
+        if let strengthControl = profile.imageControls(for: native).first(where: { $0.id == "filterStrength" }),
+           !strengthControl.isVisible(currentValue: { copy.imageValue(id: $0) }) {
+            copy.filterStrength = nil
+        }
         if let kelvin = whiteBalance, !profile.whiteBalance.allows(kelvin) {
             copy.whiteBalance = nil
         }
@@ -417,6 +427,12 @@ struct ConsoleParameters: Codable, Equatable {
         if color != nil, applicable.color != color {
             labels.append(String(localized: "console.parameterSaves.field.color"))
         }
+        if filter != nil, applicable.filter != filter {
+            labels.append(String(localized: "console.parameterSaves.field.filter"))
+        }
+        if filterStrength != nil, applicable.filterStrength != filterStrength {
+            labels.append(String(localized: "console.parameterSaves.field.filterStrength"))
+        }
         if breathingCompensation != nil, applicable.breathingCompensation != breathingCompensation {
             labels.append(String(localized: "console.parameterSaves.field.breathingCompensation"))
         }
@@ -489,6 +505,8 @@ struct ConsoleParameters: Codable, Equatable {
             && (exposureControlMode == .basic || whiteBalance == nil || whiteBalance == current.whiteBalance)
             && (autofocus == nil || autofocus == current.autofocus)
             && (color == nil || color == current.color)
+            && (filter == nil || filter == current.filter)
+            && (filterStrength == nil || filterStrength == current.filterStrength)
             && (breathingCompensation == nil || breathingCompensation == current.breathingCompensation)
             && (contrast == nil || contrast == current.contrast)
             && (saturation == nil || saturation == current.saturation)
@@ -503,6 +521,7 @@ struct ConsoleParameters: Codable, Equatable {
 
     var hasValues: Bool {
         format != nil || exposure != nil || whiteBalance != nil || autofocus != nil || zoom != nil || color != nil
+            || filter != nil || filterStrength != nil
             || breathingCompensation != nil || contrast != nil || saturation != nil || sharpness != nil
             || exposureControlMode != nil || exposureBiasTenths != nil || faceMetering != nil
             || rawCapture != nil || livePhoto != nil
@@ -620,7 +639,10 @@ struct ConsoleParameters: Codable, Equatable {
     }
 
     /// 会写入机身、并按 JSON 决定能否恢复的画面项。
-    private static let imageControlIDs = ["metering", "focus", "color", "breathingCompensation", "contrast", "saturation", "sharpness"]
+    private static let imageControlIDs = [
+        "metering", "focus", "color", "filter", "filterStrength",
+        "breathingCompensation", "contrast", "saturation", "sharpness",
+    ]
 
     /// 按画面项标识读取已保存的线值。
     func imageValue(id: String) -> UInt64? {
@@ -628,6 +650,8 @@ struct ConsoleParameters: Codable, Equatable {
         case "metering": faceMetering.map { $0 ? 1 : 0 }
         case "focus": autofocus
         case "color": color
+        case "filter": filter
+        case "filterStrength": filterStrength
         case "breathingCompensation": breathingCompensation
         case "contrast": contrast
         case "saturation": saturation
@@ -642,6 +666,8 @@ struct ConsoleParameters: Codable, Equatable {
         case "metering": faceMetering = value.map { $0 != 0 }
         case "focus": autofocus = value
         case "color": color = value
+        case "filter": filter = value
+        case "filterStrength": filterStrength = value
         case "breathingCompensation": breathingCompensation = value
         case "contrast": contrast = value
         case "saturation": saturation = value

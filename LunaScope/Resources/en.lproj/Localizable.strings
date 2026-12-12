@@ -433,6 +433,10 @@
 
 "console.parameterSaves.field.color" = "Color";
 
+"console.parameterSaves.field.filter" = "Filter";
+
+"console.parameterSaves.field.filterStrength" = "Filter Strength";
+
 "console.parameterSaves.field.breathingCompensation" = "Breathing Compensation";
 
 "console.parameterSaves.field.contrast" = "Contrast";
@@ -491,6 +495,34 @@
 "console.settings.colorStandard" = "Standard";
 
 "console.settings.colorVivid" = "Vivid";
+
+"console.settings.filter" = "Filter";
+
+"console.settings.filterStrength" = "Strength";
+
+"console.settings.filterStandard" = "Standard";
+
+"console.settings.filterLeicaNatural" = "Leica Natural";
+
+"console.settings.filterLeicaVivid" = "Leica Vivid";
+
+"console.settings.filterLeicaChrome" = "Leica Chrome";
+
+"console.settings.filterPositiveFilm" = "Positive Film";
+
+"console.settings.filterGRF" = "GR-F";
+
+"console.settings.filterNCFilm" = "NC Film";
+
+"console.settings.filterFresh" = "Fresh";
+
+"console.settings.filterCinematic" = "Cinematic";
+
+"console.settings.filterStrengthLow" = "Low";
+
+"console.settings.filterStrengthMedium" = "Medium";
+
+"console.settings.filterStrengthHigh" = "High";
 
 "console.settings.breathingCompensation" = "Breathing compensation";
 

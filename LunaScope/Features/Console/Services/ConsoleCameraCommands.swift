@@ -138,6 +138,12 @@ struct ConsoleCameraCommands {
         if let raw = saved.color, let color = LunaColorMode(rawValue: raw) {
             try await push(try LunaProtocol.setColorMode(color, functionMode: bank), isCurrent: isCurrent)
         }
+        if let value = saved.filter {
+            try await push(try LunaProtocol.setPhotographyValue(.gammaMode, value, functionMode: bank), isCurrent: isCurrent)
+        }
+        if let value = saved.filterStrength {
+            try await push(try LunaProtocol.setPhotographyValue(.gammaModeLevel, value, functionMode: bank), isCurrent: isCurrent)
+        }
         if let zoom = saved.zoom {
             try await push(try LunaProtocol.setZoomScale(zoom, functionMode: bank), isCurrent: isCurrent)
         }
@@ -414,9 +420,21 @@ struct ConsoleCameraCommands {
                 throw ControlError.settingUnavailable
             }
             current = try await write(LunaProtocol.setColorMode(color, functionMode: bank), in: mode,
-                                      options: [35], isCurrent: isCurrent) {
+                                      options: [35, 18, 104], isCurrent: isCurrent) {
                 $0.color == raw
             }
+        }
+        if let value = saved.filter, value != current.filter {
+            current.merge(try await write(LunaProtocol.setPhotographyValue(.gammaMode, value, functionMode: bank),
+                                          in: mode, options: [18, 104], isCurrent: isCurrent) {
+                $0.filter == value
+            })
+        }
+        if let value = saved.filterStrength, value != current.filterStrength {
+            current.merge(try await write(LunaProtocol.setPhotographyValue(.gammaModeLevel, value, functionMode: bank),
+                                          in: mode, options: [104], isCurrent: isCurrent) {
+                $0.filterStrength == value
+            })
         }
         if let zoom = saved.zoom, abs((current.zoom ?? 0) - zoom) > 0.03 {
             current = try await write(LunaProtocol.setZoomScale(zoom, functionMode: bank), in: mode,
