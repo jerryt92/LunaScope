@@ -30,6 +30,7 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
     private struct Activity {
         let preview: Bool
         var progress: TrajectoryProgress
+        var lastRecordingSegment: (index: Int, progress: Double)?
     }
 
     private var canEditOnCamera: Bool { camera.canControlTrajectory && !working && !isAdjustingZoom }
@@ -244,28 +245,33 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
     }
 
     private func segmentFill(for segmentIndex: Int) -> Double {
-        guard let progress = activity?.progress else { return 0 }
-        switch progress.phase {
+        guard let activity else { return 0 }
+        switch activity.progress.phase {
         case .movingToStart: return 0
         case .previewing(let current): return segmentIndex < current ? 1 : 0
         case .recording(let active, let local, _, _):
             if segmentIndex < active { return 1 }
-            if segmentIndex == active { return local }
+            if segmentIndex == active { return min(1, max(0, local)) }
             return 0
-        case .stopping: return 1
+        case .stopping:
+            guard let last = activity.lastRecordingSegment else { return 0 }
+            if segmentIndex < last.index { return 1 }
+            if segmentIndex == last.index { return min(1, max(0, last.progress)) }
+            return 0
         }
+    }
+
+    private func capsuleFill(for segmentIndex: Int) -> Double {
+        guard activity?.preview == false else { return 0 }
+        return segmentFill(for: segmentIndex)
     }
 
     private func segmentConnector(index segmentIndex: Int) -> some View {
         let seconds = plan.segmentSeconds(at: segmentIndex)
-        let fill = segmentFill(for: segmentIndex)
-        let isActiveSegment: Bool = {
-            if case .recording(let active, _, _, _) = activity?.progress.phase { return active == segmentIndex }
-            return false
-        }()
-        let tintOpacity = isActiveSegment ? 0.42 : (fill >= 1 ? 0.3 : 0.18)
+        let railFill = segmentFill(for: segmentIndex)
+        let progressFill = capsuleFill(for: segmentIndex)
         return HStack(spacing: 0) {
-            segmentRail(filled: fill > 0)
+            segmentRail(filled: railFill > 0)
             Button {
                 openSegmentEditor(segmentIndex)
             } label: {
@@ -281,7 +287,19 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 11)
                 .frame(minHeight: 32)
-                .glassEffect(.regular.tint(TrajectoryTint.timing.opacity(tintOpacity)).interactive(), in: .capsule)
+                .background {
+                    if activity?.preview == false {
+                        GeometryReader { proxy in
+                            Rectangle()
+                                .fill(TrajectoryTint.timing.opacity(0.76))
+                                .frame(width: proxy.size.width * progressFill, height: proxy.size.height)
+                                .animation(.linear(duration: 0.16), value: progressFill)
+                        }
+                        .clipShape(Capsule())
+                        .allowsHitTesting(false)
+                    }
+                }
+                .glassEffect(.regular.tint(TrajectoryTint.timing.opacity(0.18)).interactive(), in: .capsule)
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -289,7 +307,7 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
             .accessibilityLabel(Text("trajectory.segment.label \(segmentIndex + 1) \(segmentIndex + 2)"))
             .accessibilityValue(Text(TrajectoryPlan.formatDuration(seconds)))
             .accessibilityIdentifier("trajectory.segment.\(segmentIndex)")
-            segmentRail(filled: fill >= 1)
+            segmentRail(filled: railFill >= 1)
         }
     }
 
@@ -588,7 +606,8 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
             do {
                 try await camera.runTrajectory(path, preview: preview, shouldStop: { stopRequested }) { progress in
                     activity?.progress = progress
-                    if case .recording(_, _, let elapsed, _) = progress.phase {
+                    if case .recording(let segment, let local, let elapsed, _) = progress.phase {
+                        activity?.lastRecordingSegment = (segment, local)
                         recordedElapsed = elapsed
                     }
                 }
