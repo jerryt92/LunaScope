@@ -2805,8 +2805,7 @@ extension CameraController {
         return try await withTrajectoryControl { target in
             try await stopSubjectTracking(through: target)
             let angles = try await gimbalCommands(through: target).readPosition(cameraID: cameraID)
-            guard let position = ConsoleGimbalPosition(cameraID: cameraID, yaw: angles.yaw, pitch: angles.pitch,
-                                                       isFlipped: gimbalIsFlipped) else {
+            guard let position = ConsoleGimbalPosition(cameraID: cameraID, yaw: angles.yaw, pitch: angles.pitch) else {
                 throw ControlError.gimbalPosition
             }
             return position
@@ -2827,13 +2826,9 @@ extension CameraController {
     ) async throws {
         guard canControlTrajectory, preview || canPrepareTrajectory, plan.points.count >= 2,
               plan.totalSeconds > 0, plan.matches(cameraID: selectedCamera?.id),
-              let first = plan.points.first, let target = session else {
+              let target = session else {
             throw ControlError.settingUnavailable
         }
-
-        let flip = first.position.isFlipped ?? false
-        guard plan.points.allSatisfy({ ($0.position.isFlipped ?? false) == flip }),
-              gimbalIsFlipped.map({ $0 == flip }) ?? true else { throw ControlError.gimbalFlipState }
 
         releaseGimbal()
         trajectoryActive = true
@@ -3154,11 +3149,12 @@ extension CameraController {
         guard position.cameraID == selectedCamera?.id else { throw ControlError.gimbalPosition }
         var commands = gimbalCommands(through: target)
         commands.atAxisLimit = { self.gimbalWasAtLimit }
-        let result = try await commands.restore(position, currentFlip: gimbalIsFlipped, travelLimit: .seconds(30),
+        // 轨迹延时按机柄连续绝对角度（pan -58.5°…235°）直接插值定位，不依赖本地猜测的翻转标记。
+        let result = try await commands.restore(position, currentFlip: nil, travelLimit: .seconds(30),
                                                 exact: precise, requiredTolerance: precise ? 0.15 : nil)
         switch result {
         case .arrived: break
-        case .flipMismatch: throw ControlError.gimbalFlipState
+        case .flipMismatch: break
         case .axisLimit: throw TrajectoryError.axisLimit
         }
     }
