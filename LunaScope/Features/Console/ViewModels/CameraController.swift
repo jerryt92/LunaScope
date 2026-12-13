@@ -2039,7 +2039,7 @@ final class CameraController {
             // 角度来自机身回读。翻转只在本会话确认过朝向时写入，避免重连后的默认值盖掉真实方向。
             guard let position = ConsoleGimbalPosition(cameraID: cameraID, yaw: angles.yaw, pitch: angles.pitch,
                                                        isFlipped: self.gimbalIsFlipped) else {
-                throw ControlError.gimbalPosition
+                throw ControlError.gimbalPositionUnavailable
             }
             var next = self.parameterSaveState
             next.lastPosition = position
@@ -2757,8 +2757,8 @@ extension LunaCaptureStatus {
 }
 
 enum ControlError: LocalizedError {
-    case cameraBusy, captureFailed, readbackMismatch, settingUnavailable, cameraRefused, gimbalPosition, gimbalFlipState, modeChanged,
-         gimbalAsleep
+    case cameraBusy, captureFailed, readbackMismatch, settingUnavailable, cameraRefused, gimbalPosition,
+         gimbalPositionUnavailable, gimbalFlipState, modeChanged, gimbalAsleep
 
     var errorDescription: String? {
         switch self {
@@ -2768,6 +2768,7 @@ enum ControlError: LocalizedError {
         case .settingUnavailable: String(localized: "console.error.unsupported")
         case .cameraRefused: String(localized: "console.error.refused")
         case .gimbalPosition: String(localized: "console.error.gimbalPosition")
+        case .gimbalPositionUnavailable: String(localized: "console.error.gimbalPositionUnavailable")
         case .gimbalFlipState: String(localized: "console.error.gimbalFlipState")
         case .modeChanged: String(localized: "console.error.modeChanged")
         case .gimbalAsleep: String(localized: "console.error.gimbalAsleep")
@@ -2807,7 +2808,7 @@ extension CameraController {
             try await stopSubjectTracking(through: target)
             let angles = try await gimbalCommands(through: target).readPosition(cameraID: cameraID)
             guard let position = ConsoleGimbalPosition(cameraID: cameraID, yaw: angles.yaw, pitch: angles.pitch) else {
-                throw ControlError.gimbalPosition
+                throw ControlError.gimbalPositionUnavailable
             }
             return position
         }

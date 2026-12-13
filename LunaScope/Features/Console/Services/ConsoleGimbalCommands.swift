@@ -28,7 +28,7 @@ struct ConsoleGimbalCommands {
         let angle = try await waitUntilStill()
         guard let position = ConsoleGimbalPosition(cameraID: cameraID, yaw: Double(angle.yaw),
                                                    pitch: Double(angle.pitch)) else {
-            throw ControlError.gimbalPosition
+            throw ControlError.gimbalPositionUnavailable
         }
         return position
     }
