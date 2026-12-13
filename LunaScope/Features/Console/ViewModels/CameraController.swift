@@ -59,6 +59,7 @@ final class CameraController {
     private(set) var selectedCamera: MonitorCamera?
     private(set) var cameraProfile: ConsoleCameraProfile?
     private(set) var snapshot: CameraSnapshot?
+    private(set) var recordingStartedAt: Date?
     private var recordingZoomAnchor: Double?
     private var reportedMode: LunaShootingMode?
     private var reportedBanks: [ConsoleCaptureMode: ConsoleParameters] = [:]
@@ -319,6 +320,18 @@ final class CameraController {
             guard let self else { return }
             // 拍摄状态轮询很频繁，内容没变就不要通知界面，否则打开的菜单会跟着重绘闪烁。
             if capture != status { capture = status }
+            if status.isRecording, status.captureSeconds > 0 {
+                let expected = Date.now.addingTimeInterval(-Double(status.captureSeconds))
+                if let current = recordingStartedAt {
+                    if abs(current.timeIntervalSince(expected)) > 1.5 {
+                        recordingStartedAt = expected
+                    }
+                } else {
+                    recordingStartedAt = expected
+                }
+            } else if status.isIdle, recordingStartedAt != nil {
+                recordingStartedAt = nil
+            }
             lastCaptureReportAt = .now
             startSettingWrites()
         }
@@ -556,6 +569,7 @@ final class CameraController {
         phase = .idle
         cameras = []
         snapshot = nil
+        recordingStartedAt = nil
         refreshTimeShiftSpeed()
         recordingZoomAnchor = nil
         reportedMode = nil
@@ -780,8 +794,13 @@ final class CameraController {
             if recordingZoomAnchor == nil {
                 recordingZoomAnchor = value.settings[.zoom]?.value?.numericValue ?? reportedParameters?.zoom
             }
+            if recordingStartedAt == nil {
+                let reported = capture?.isRecording == true ? Double(capture?.captureSeconds ?? 0) : 0
+                recordingStartedAt = Date.now.addingTimeInterval(-reported)
+            }
         } else if value.recording.value == .idle {
             recordingZoomAnchor = nil
+            recordingStartedAt = nil
         }
         if snapshot != value { snapshot = value }
         if hadTimeShiftSpeedControl != showsTimeShiftSpeedControl { refreshTimeShiftSpeed() }

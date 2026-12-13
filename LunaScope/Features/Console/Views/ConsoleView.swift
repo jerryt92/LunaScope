@@ -447,6 +447,12 @@ struct ConsoleView: View {
             .accessibilityIdentifier("console.preview.toggleFullscreenControls")
         }
         .frame(width: size.width, height: size.height)
+        .overlay(alignment: .top) {
+            if camera.recording, let startedAt = camera.recordingStartedAt {
+                RecordingTimerBadge(startedAt: startedAt)
+                    .padding(.top, safeArea.top + Layout.padding)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if fullScreenControlsVisible {
                 previewChromeButtons
@@ -515,28 +521,17 @@ struct ConsoleView: View {
                 .position(x: picture.midX, y: picture.midY)
         }
         .frame(width: size.width, height: size.height)
+        .overlay(alignment: .top) {
+            if camera.recording, let startedAt = camera.recordingStartedAt {
+                RecordingTimerBadge(startedAt: startedAt)
+                    .padding(.top, Layout.padding)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if !trajectory {
                 previewChromeButtons.padding(Layout.padding)
-            } else {
-                HStack(spacing: 6) {
-                    if camera.recording {
-                        HStack(spacing: 5) {
-                            Circle().fill(Color.red).frame(width: 7, height: 7)
-                            Text(verbatim: "REC")
-                                .font(.caption2.weight(.bold).monospacedDigit())
-                                .foregroundStyle(.white)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .allowsHitTesting(false)
-                    }
-                    if camera.pictureInPicture.isSupported {
-                        pictureInPictureButton
-                    }
-                }
-                .padding(Layout.padding)
+            } else if camera.pictureInPicture.isSupported {
+                pictureInPictureButton.padding(Layout.padding)
             }
         }
         .overlay(alignment: .topLeading) {
@@ -1193,6 +1188,30 @@ struct ConsoleView: View {
             select: camera.setNativeFocus
         )
         .equatable()
+    }
+}
+
+/// 录制计时胶囊：独立按秒刷新，避免主拍摄页与菜单随计时重绘。
+private struct RecordingTimerBadge: View {
+    let startedAt: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: startedAt, by: 1)) { context in
+            let elapsed = max(0, context.date.timeIntervalSince(startedAt))
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(Color.red)
+                    .frame(width: 7, height: 7)
+                Text(TrajectoryPlan.formatClock(elapsed))
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .foregroundStyle(.white)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(.black.opacity(0.68), in: Capsule())
+        }
+        .allowsHitTesting(false)
+        .accessibilityIdentifier("console.recording.timer")
     }
 }
 
