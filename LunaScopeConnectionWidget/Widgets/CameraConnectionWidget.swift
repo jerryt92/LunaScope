@@ -175,6 +175,7 @@ struct CameraConnectionWidget: Widget {
         case .connected, .background, .verifying: return Text("activity.camera.connected")
         case .recording: return Text("activity.camera.recording")
         case .trajectory: return Text("activity.camera.trajectory")
+        case .equatorial: return Text("activity.camera.equatorial")
         case .continuous:
             if let seconds = context.state.intervalSeconds {
                 return Text("activity.camera.continuousInterval \(intervalText(seconds))")
@@ -262,7 +263,7 @@ struct CameraConnectionWidget: Widget {
         _ context: ActivityViewContext<CameraConnectionActivity>
     ) -> (completed: Int, total: Int, name: String?, fileFraction: Double?)? {
         switch context.state.status {
-        case .disconnected, .recording, .continuous, .trajectory: return nil
+        case .disconnected, .recording, .continuous, .trajectory, .equatorial: return nil
         default: break
         }
         guard let completed = context.state.transferCompleted,
@@ -301,6 +302,7 @@ struct CameraConnectionWidget: Widget {
         return switch context.state.status {
         case .recording: "record.circle"
         case .trajectory: "point.topleft.down.to.point.bottomright.curvepath"
+        case .equatorial: "moon.stars.fill"
         case .continuous: "timer"
         case .connected, .background, .verifying:
             savingProgress(context) == nil ? "link" : "square.and.arrow.down"
@@ -314,6 +316,7 @@ struct CameraConnectionWidget: Widget {
         if context.state.transferResult != nil { return Color(red: 1, green: 0.59, blue: 0.52) }
         return switch context.state.status {
         case .recording, .continuous, .trajectory: .red
+        case .equatorial: accent
         case .disconnected: Color(red: 1, green: 0.59, blue: 0.52)
         case .connected, .background, .verifying: accent
         default: accent.opacity(0.9)
@@ -323,7 +326,7 @@ struct CameraConnectionWidget: Widget {
     private func pulses(_ context: ActivityViewContext<CameraConnectionActivity>) -> Bool {
         if context.state.transferResult != nil { return false }
         return switch context.state.status {
-        case .recording, .continuous, .trajectory, .connecting, .reconnecting: true
+        case .recording, .continuous, .trajectory, .equatorial, .connecting, .reconnecting: true
         case .connected, .background, .verifying: savingProgress(context) != nil
         default: false
         }

@@ -16,6 +16,8 @@
 
 "activity.camera.trajectory" = "正在轨迹延时拍摄…";
 
+"activity.camera.equatorial" = "赤道仪正在追踪…";
+
 "activity.camera.saving %@ %@" = "正在保存到相册 %1$@/%2$@";
 
 "activity.camera.savingNow" = "正在保存";
@@ -787,3 +789,60 @@
 "console.lapse.switchedToAuto" = "已切换到自动倍率";
 "console.lapse.duration" = "录制时长";
 "console.lapse.untilStopped" = "手动停止";
+
+"features.equatorial.title" = "赤道仪";
+"features.equatorial.detail" = "校准极轴并开启后全局跟随赤道移动，可配合其他功能拍摄";
+"equatorial.pole.north" = "北天极（北极星）";
+"equatorial.pole.south" = "南天极";
+"equatorial.hemisphere.north" = "北纬";
+"equatorial.hemisphere.south" = "南纬";
+"equatorial.facing.north" = "朝正北";
+"equatorial.facing.south" = "朝正南";
+"equatorial.facing.label" = "镜头朝向";
+"equatorial.latitude.label" = "所在地纬度";
+"equatorial.latitude.sheetTitle" = "设置纬度";
+"equatorial.latitude.hemisphereSection" = "半球";
+"equatorial.latitude.degreeSection" = "纬度角度";
+"equatorial.latitude.footer" = "北极星被建筑、云层遮挡或白天追日追月时，将三脚架平放、镜头水平朝正北或正南，即可按纬度推算极轴。";
+"equatorial.rate.sidereal" = "恒星速 1×（星空长曝光）";
+"equatorial.rate.halfSidereal" = "星景半速 0.5×（星空兼顾地景）";
+"equatorial.rate.lunar" = "月球速率（长焦追月）";
+"equatorial.rate.solar" = "太阳速率（追日延时）";
+"equatorial.rate.sidereal.short" = "恒星 1×";
+"equatorial.rate.halfSidereal.short" = "星景 0.5×";
+"equatorial.rate.lunar.short" = "月球";
+"equatorial.rate.solar.short" = "太阳";
+"equatorial.calibrate.stepTitle" = "手动校准极轴";
+"equatorial.method.directPole" = "对准天极";
+"equatorial.method.cardinal" = "朝向+纬度";
+"equatorial.guide.directNorth" = "用摇杆将十字准星对准北极星（可放大画面精调），三脚架无需水平。";
+"equatorial.guide.directSouth" = "用摇杆将十字准星对准南天极，三脚架无需水平。";
+"equatorial.guide.cardinal" = "三脚架尽量平放，用摇杆将镜头水平朝向正北或正南，并选择所在地纬度。";
+"equatorial.calibrate.confirm" = "锁定极轴";
+"equatorial.calibrate.connectFirst" = "连接相机后锁定极轴";
+"equatorial.calibration.ready %@ %lld" = "%@ · 仰角 %lld°";
+"equatorial.calibration.goToPole" = "转回极轴核对";
+"equatorial.calibration.recalibrate" = "重新校准极轴…";
+"equatorial.calibration.clear" = "清除校准";
+"equatorial.clear.title" = "清除极轴校准";
+"equatorial.clear.confirm" = "清除";
+"equatorial.clear.message" = "清除后需要重新手动校准极轴才能开启赤道仪追踪。";
+"equatorial.guide.readyToTrack" = "自由构图后开启追踪";
+"equatorial.action.start" = "开始追踪";
+"equatorial.action.stop" = "停止追踪";
+"equatorial.status.trackingBadge" = "追踪中";
+"equatorial.status.trackingTime %@" = "赤道仪追踪中 · %@";
+"equatorial.status.nudging" = "微调构图中 · 松手后继续追踪";
+"equatorial.remaining %@" = "可追约 %@";
+"equatorial.remaining.unlimited" = "可追 12小时+";
+"equatorial.otherCamera" = "上次极轴校准属于另一台相机，请重新校准。";
+"equatorial.reticle.show" = "显示准星";
+"equatorial.reticle.hide" = "隐藏准星";
+"equatorial.notice.calibrated" = "极轴已校准，现在可自由对准目标并开始追踪";
+"equatorial.notice.atPole" = "已转回极轴方向";
+"equatorial.notice.stopped" = "赤道仪已停止追踪";
+"equatorial.error.axisLimit" = "已到达云台转动限位，赤道仪追踪已停止。";
+"equatorial.error.panoNotSupported" = "全景模式会自行转动云台，请先切换到照片或视频模式。";
+"equatorial.floatingBall.label" = "赤道仪追踪中，点击打开赤道仪";
+"equatorial.guide.globalShooting" = "关闭抽屉即可切到其他功能拍摄，点击悬浮球随时返回。";
+"equatorial.trajectoryConflict" = "赤道仪追踪中，如需使用轨迹延时请先点击悬浮球停止赤道仪。";

@@ -3,7 +3,7 @@ import SwiftUI
 struct RootView: View {
     private enum RootTab: Hashable { case features, shooting, album, settings }
     private enum RootSheet: Identifiable {
-        case connection, announcement
+        case connection, equatorial, announcement
 
         var id: Self { self }
     }
@@ -18,7 +18,7 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            FeaturesView(camera: camera, openConnection: openConnection)
+            FeaturesView(camera: camera, openConnection: openConnection, openEquatorial: openEquatorial)
                 .environment(\.horizontalSizeClass, sizeClass)
                 .tabItem { Label("tab.features", systemImage: "square.grid.2x2") }
                 .tag(RootTab.features)
@@ -52,12 +52,25 @@ struct RootView: View {
             switch presentation {
             case .connection:
                 CameraConnectionDrawer(camera: camera)
+            case .equatorial:
+                EquatorialMountDrawer(camera: camera, openConnection: openConnection)
             case .announcement:
                 AppAnnouncementView()
                     .presentationDragIndicator(.hidden)
                     .interactiveDismissDisabled()
             }
         }
+        .overlay {
+            if (camera.equatorialTracking || camera.equatorialStarting), sheet != .equatorial {
+                EquatorialFloatingBall(
+                    status: camera.equatorialStatus,
+                    starting: camera.equatorialStarting,
+                    action: openEquatorial
+                )
+                .transition(.scale(scale: 0.7).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.24), value: camera.equatorialTracking || camera.equatorialStarting)
         .onChange(of: scenePhase, initial: true) { previous, phase in
             if previous == .active && phase != .active { camera.releaseGimbal() }
             if phase == .active {
@@ -82,6 +95,10 @@ struct RootView: View {
 
     private func openConnection() {
         sheet = .connection
+    }
+
+    private func openEquatorial() {
+        sheet = .equatorial
     }
 
     private func showConnectionForShootingEntryIfNeeded() {

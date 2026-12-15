@@ -233,6 +233,15 @@ final class CameraController {
     private(set) var trajectoryRecording = false
     /// 当前是否正停留在轨迹延时页面，用于画中画恢复时保留所在页。
     @ObservationIgnored var isTrajectoryPresented = false
+    /// 赤道仪持续追踪中；保留常规拍摄与调参可用，同时纳入实时活动与后台保活。
+    private(set) var equatorialTracking = false
+    private(set) var equatorialStarting = false
+    private(set) var equatorialStatus: EquatorialTrackingStatus?
+    @ObservationIgnored private var equatorialTask: Task<Void, Never>?
+    @ObservationIgnored private var equatorialLatestTarget: ConsoleGimbalPosition?
+    @ObservationIgnored private var equatorialPendingRate: EquatorialTrackingRate?
+    /// 回中、翻转或恢复记忆位置等外部云台动作执行期间暂停发角，结束后自动按新角度续追。
+    @ObservationIgnored private var equatorialExternalMoveInProgress = false
     var continuousInterval = ConsoleShootInterval()
     /// 连续拍摄时每张之前先回到开拍角度。默认打开，只记开关，不记角度。
     private(set) var continuousGimbalReturn = true
@@ -439,7 +448,7 @@ final class CameraController {
     }
 
     var canTrackSubject: Bool {
-        guard canUsePreviewGestures, !gimbalSleeping, let shootingMode else { return false }
+        guard !equatorialTracking, canUsePreviewGestures, !gimbalSleeping, let shootingMode else { return false }
         return cameraProfile?.supportsTracking(in: shootingMode) == true
     }
 
@@ -596,6 +605,14 @@ final class CameraController {
         busy = false
         trajectoryActive = false
         trajectoryRecording = false
+        equatorialTask?.cancel()
+        equatorialTask = nil
+        equatorialTracking = false
+        equatorialStarting = false
+        equatorialStatus = nil
+        equatorialLatestTarget = nil
+        equatorialPendingRate = nil
+        equatorialExternalMoveInProgress = false
         shutterCommand = false
         queuedShutterPresses = 0
         deletingMedia = false
@@ -645,7 +662,8 @@ final class CameraController {
         if connectionDropped, selectedCamera != nil {
             retryConnection()
         } else if verifyConnection, connected, !reconnecting, foregroundProbe == nil,
-                  !busy, !trajectoryActive, !syncingSettings, !processingCapture, !recording, !continuousShooting,
+                  !busy, !trajectoryActive, !equatorialTracking, !equatorialStarting,
+                  !syncingSettings, !processingCapture, !recording, !continuousShooting,
                   albumControlOwner == nil,
                   let target = session, let camera = selectedCamera {
             let id = UUID()
@@ -901,6 +919,10 @@ final class CameraController {
     }
 
     func setMode(_ mode: LunaShootingMode) {
+        if equatorialTracking, mode == .pano {
+            showNotice(String(localized: "equatorial.error.panoNotSupported"), isError: true)
+            return
+        }
         guard canEditShootingSettings,
               cameraProfile?.captureModes.contains(ConsoleCaptureMode(mode)) == true else { return }
         let switchingContinuousOff = continuousPhoto && mode == .photo
@@ -1002,7 +1024,7 @@ final class CameraController {
                     self.continuousReturnPosition = nil
                 }
             }
-            if self.continuousGimbalReturn {
+            if !self.equatorialTracking, self.continuousGimbalReturn {
                 await self.rememberContinuousReturnPosition(generation: generation)
             }
             var afterShot = false
@@ -1074,7 +1096,9 @@ final class CameraController {
             }
         }
         do {
-            if continuousGimbalReturn, let position = continuousReturnPosition {
+            if equatorialTracking {
+                await alignEquatorialBeforeStill(through: target)
+            } else if continuousGimbalReturn, let position = continuousReturnPosition {
                 try await returnContinuousGimbal(position, through: target)
             }
             try await captureStill(through: target)
@@ -1114,6 +1138,9 @@ final class CameraController {
         }
         guard canControl else { return }
         perform(String(localized: "console.error.photo"), presentation: .shutter) { target in
+            if self.equatorialTracking {
+                await self.alignEquatorialBeforeStill(through: target)
+            }
             try await self.captureStill(through: target)
         }
     }
@@ -1299,8 +1326,13 @@ final class CameraController {
     }
 
     func aimGimbal(recenter: Bool) {
-        guard supportsGimbal, canControl, !gimbalSleeping, !continuousShooting else { return }
+        guard supportsGimbal, canControl, session != nil, !gimbalSleeping, !continuousShooting else { return }
+        let reanchorEquatorial = equatorialTracking
+        if reanchorEquatorial { equatorialExternalMoveInProgress = true }
         perform(recenter ? String(localized: "console.error.recenter") : String(localized: "console.error.flip")) { target in
+            defer {
+                if reanchorEquatorial { self.equatorialExternalMoveInProgress = false }
+            }
             let request = try recenter ? LunaProtocol.gimbalRecenterRequest() : LunaProtocol.gimbalFlipRequest()
             _ = try await target.control(request)
             // 连接后先当正向。回中回到正向；翻转相对这个正向切换。没按过这两键时不和记忆比。
@@ -2068,10 +2100,15 @@ final class CameraController {
 
     /// 转到这台相机记忆的角度。点击时先停掉正在进行的主体追踪，避免追踪把云台拉离记忆点。
     func restoreGimbalPosition() {
-        guard !continuousShooting, canRememberGimbal, let saved = savedGimbalForCamera,
+        guard !continuousShooting, canRememberGimbal, canControl, session != nil, let saved = savedGimbalForCamera,
               let position = ConsoleGimbalPosition(cameraID: saved.cameraID, yaw: saved.yaw, pitch: saved.pitch,
                                                    isFlipped: saved.isFlipped) else { return }
+        let reanchorEquatorial = equatorialTracking
+        if reanchorEquatorial { equatorialExternalMoveInProgress = true }
         perform(String(localized: "console.error.gimbalRestore")) { target in
+            defer {
+                if reanchorEquatorial { self.equatorialExternalMoveInProgress = false }
+            }
             // 追踪还占着云台时直接转角会被拒绝；先等取消完成，再归位。
             try await self.stopSubjectTracking(through: target)
             var commands = self.gimbalCommands(through: target)
@@ -2229,7 +2266,8 @@ final class CameraController {
 
     /// 拍摄视图内收到休眠通知时自动唤醒，相册操作期间不打断。
     private func scheduleAutoWake() {
-        guard supportsGimbal, connected, albumControlOwner == nil, !busy, !trajectoryActive, !processingCapture, autoWakeTask == nil else { return }
+        guard supportsGimbal, connected, albumControlOwner == nil, !busy, !trajectoryActive,
+              !equatorialTracking, !equatorialStarting, !processingCapture, autoWakeTask == nil else { return }
         let token = attempt
         autoWakeTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
@@ -2808,11 +2846,13 @@ struct TrajectoryProgress: Equatable {
 
 extension CameraController {
     var canPrepareTrajectory: Bool {
-        canChangeMode && !continuousShooting && !trajectoryActive
+        canChangeMode && !continuousShooting && !trajectoryActive && !equatorialTracking && !equatorialStarting
             && cameraProfile?.captureModes.contains(.timelapse) == true
     }
 
-    var canControlTrajectory: Bool { canRememberGimbal && !continuousShooting && !trajectoryActive }
+    var canControlTrajectory: Bool {
+        canRememberGimbal && !continuousShooting && !trajectoryActive && !equatorialTracking && !equatorialStarting
+    }
 
     var timelapseFramesPerSecond: Double {
         guard let code = parameters?.format,
@@ -3190,5 +3230,310 @@ private enum TrajectoryError: LocalizedError {
         case .axisLimit: String(localized: "console.notice.gimbalLimit")
         case .recordingStopped: String(localized: "trajectory.recordingStopped")
         }
+    }
+}
+
+// MARK: - 赤道仪
+
+private enum EquatorialError: LocalizedError {
+    case axisLimit, panoNotSupported
+
+    var errorDescription: String? {
+        switch self {
+        case .axisLimit: String(localized: "equatorial.error.axisLimit")
+        case .panoNotSupported: String(localized: "equatorial.error.panoNotSupported")
+        }
+    }
+}
+
+extension CameraController {
+    var canCalibrateEquatorial: Bool {
+        canRememberGimbal && !continuousShooting && !trajectoryActive && !equatorialTracking && !equatorialStarting
+    }
+
+    var canStartEquatorialTracking: Bool {
+        supportsGimbal && connected && snapshot?.connection == .ready && !reconnecting && !busy
+            && !trajectoryActive && !equatorialTracking && !equatorialStarting
+            && !restartingPreview && !verifyingConnection && albumControlOwner == nil
+            && !gimbalSleeping && shootingMode != nil && shootingMode != .pano
+    }
+
+    func readEquatorialGimbalPosition() async throws -> ConsoleGimbalPosition {
+        guard canCalibrateEquatorial, let cameraID = selectedCamera?.id else { throw ControlError.gimbalPosition }
+        return try await withTrajectoryControl { target in
+            try await stopSubjectTracking(through: target)
+            return try await readSettledEquatorialAngle(through: target, cameraID: cameraID)
+        }
+    }
+
+    func goToEquatorialPole(_ calibration: EquatorialCalibration) async throws {
+        guard canCalibrateEquatorial, calibration.matches(cameraID: selectedCamera?.id),
+              let pole = calibration.visiblePolePosition() else {
+            throw ControlError.gimbalPosition
+        }
+        try await withTrajectoryControl { target in
+            try await stopSubjectTracking(through: target)
+            try await moveToTrajectoryPosition(pole, through: target, precise: true)
+        }
+    }
+
+    func setEquatorialTrackingRate(_ rate: EquatorialTrackingRate) {
+        guard equatorialTracking else { return }
+        equatorialPendingRate = rate
+    }
+
+    func startEquatorialTracking(using calibration: EquatorialCalibration, rate: EquatorialTrackingRate) {
+        if shootingMode == .pano {
+            showNotice(String(localized: "equatorial.error.panoNotSupported"), isError: true)
+            return
+        }
+        guard canStartEquatorialTracking, calibration.matches(cameraID: selectedCamera?.id),
+              let cameraID = selectedCamera?.id, let target = session else { return }
+
+        dismissTransientFeedback()
+        releaseGimbal()
+        equatorialTask?.cancel()
+        equatorialStarting = true
+
+        equatorialTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let localBackground = ConnectionBackgroundWindow()
+            localBackground.begin(keepAlive: true)
+            var didStart = false
+
+            defer {
+                localBackground.end()
+                if self.session === target {
+                    self.equatorialStarting = false
+                    if didStart || self.equatorialTracking {
+                        self.equatorialTracking = false
+                        self.equatorialStatus = nil
+                        self.equatorialLatestTarget = nil
+                        self.equatorialPendingRate = nil
+                        self.equatorialExternalMoveInProgress = false
+                        self.onActivityRelevantChange?()
+                    }
+                }
+            }
+
+            do {
+                try await self.stopSubjectTracking(through: target)
+                try self.validate(target)
+                guard !self.gimbalSleeping else { throw ControlError.gimbalAsleep }
+
+                let startPosition = try await self.readSettledEquatorialAngle(through: target, cameraID: cameraID)
+                try self.validate(target)
+
+                // 启动即贴在运动方向的限位边缘时直接提示，避免刚开启就立刻报错停机。
+                guard calibration.trackedPosition(from: startPosition, elapsedSeconds: 2, rate: rate) != nil else {
+                    throw EquatorialError.axisLimit
+                }
+
+                let initialRemaining = calibration.remainingTrackingSeconds(from: startPosition, rate: rate)
+                let clock = ContinuousClock()
+                var anchorPosition = startPosition
+                var anchorInstant = clock.now
+                var activeRate = rate
+                var lastSentPosition: ConsoleGimbalPosition? = startPosition
+                var lastSentAt = anchorInstant
+                var lastStatusPublishedAt = anchorInstant
+                var consecutiveFailures = 0
+                var wasNudging = false
+
+                didStart = true
+                self.equatorialStarting = false
+                self.equatorialTracking = true
+                self.equatorialLatestTarget = startPosition
+                self.equatorialPendingRate = nil
+                self.equatorialStatus = EquatorialTrackingStatus(
+                    startedAt: .now,
+                    rate: activeRate,
+                    currentPosition: startPosition,
+                    remainingSeconds: initialRemaining,
+                    isNudging: false
+                )
+                self.onActivityRelevantChange?()
+
+                while !Task.isCancelled {
+                    try self.validate(target)
+                    guard !self.reconnecting else { throw TrajectoryError.connectionLost }
+                    guard !self.gimbalSleeping else { throw ControlError.gimbalAsleep }
+                    guard self.shootingMode != .pano else { throw EquatorialError.panoNotSupported }
+
+                    // 用户拨动摇杆或执行回中/翻转/恢复位置期间暂停自动发角，停稳后以新方向作为追踪锚点。
+                    if self.motion.isHeld || self.gimbalNudge != nil || self.equatorialExternalMoveInProgress {
+                        wasNudging = true
+                        if self.equatorialStatus?.isNudging != true {
+                            self.equatorialStatus?.isNudging = true
+                        }
+                        try await Task.sleep(for: .milliseconds(150))
+                        continue
+                    }
+
+                    if wasNudging {
+                        try await Task.sleep(for: .milliseconds(350))
+                        try self.validate(target)
+                        if self.motion.isHeld || self.gimbalNudge != nil || self.equatorialExternalMoveInProgress { continue }
+                        let reanchored = try await self.readSettledEquatorialAngle(through: target, cameraID: cameraID)
+                        let now = clock.now
+                        anchorPosition = reanchored
+                        anchorInstant = now
+                        lastSentPosition = reanchored
+                        lastSentAt = now
+                        lastStatusPublishedAt = now
+                        consecutiveFailures = 0
+                        wasNudging = false
+                        self.equatorialLatestTarget = reanchored
+                        let remaining = calibration.remainingTrackingSeconds(from: reanchored, rate: activeRate)
+                        if var status = self.equatorialStatus {
+                            status.isNudging = false
+                            status.currentPosition = reanchored
+                            status.remainingSeconds = remaining
+                            self.equatorialStatus = status
+                        }
+                        continue
+                    }
+
+                    let now = clock.now
+                    let elapsed = Self.seconds(since: anchorInstant, to: now)
+
+                    if let pendingRate = self.equatorialPendingRate {
+                        self.equatorialPendingRate = nil
+                        if pendingRate != activeRate,
+                           let current = calibration.trackedPosition(from: anchorPosition, elapsedSeconds: elapsed, rate: activeRate) {
+                            anchorPosition = current
+                            anchorInstant = now
+                            activeRate = pendingRate
+                            let remaining = calibration.remainingTrackingSeconds(from: current, rate: activeRate)
+                            if var status = self.equatorialStatus {
+                                status.rate = activeRate
+                                status.currentPosition = current
+                                status.remainingSeconds = remaining
+                                self.equatorialStatus = status
+                            }
+                            continue
+                        }
+                    }
+
+                    guard !self.gimbalWasAtLimit,
+                          let targetPosition = calibration.trackedPosition(
+                              from: anchorPosition, elapsedSeconds: elapsed, rate: activeRate
+                          ) else {
+                        await self.haltTrajectoryGimbal(through: target)
+                        throw EquatorialError.axisLimit
+                    }
+
+                    self.equatorialLatestTarget = targetPosition
+
+                    if self.albumControlOwner == nil, !self.restartingPreview {
+                        let angleMoved = lastSentPosition.map { TrajectoryPlan.angularSeparation($0, targetPosition) } ?? .infinity
+                        let sinceLastSend = Self.seconds(since: lastSentAt, to: now)
+                        let wireChanged = lastSentPosition.map {
+                            Float($0.pitch) != Float(targetPosition.pitch) || Float($0.yaw) != Float(targetPosition.yaw)
+                        } ?? true
+
+                        if wireChanged, (angleMoved >= 0.004 && sinceLastSend >= 0.45) || (angleMoved >= 0.0005 && sinceLastSend >= 1.0) {
+                            let sent = await self.sendTrajectoryAngle(targetPosition, through: target, retries: 0)
+                            if sent {
+                                let sentInstant = clock.now
+                                lastSentPosition = targetPosition
+                                lastSentAt = sentInstant
+                                consecutiveFailures = 0
+
+                                if var status = self.equatorialStatus {
+                                    let displayMoved = TrajectoryPlan.angularSeparation(status.currentPosition, targetPosition)
+                                    let statusAge = Self.seconds(since: lastStatusPublishedAt, to: sentInstant)
+                                    if displayMoved >= 0.08 || statusAge >= 15 {
+                                        status.currentPosition = targetPosition
+                                        status.remainingSeconds = calibration.remainingTrackingSeconds(
+                                            from: targetPosition, rate: activeRate
+                                        )
+                                        self.equatorialStatus = status
+                                        lastStatusPublishedAt = sentInstant
+                                    }
+                                }
+                            } else if !self.busy, !self.processingCapture, !self.syncingSettings {
+                                consecutiveFailures += 1
+                                if consecutiveFailures >= 8 {
+                                    await self.haltTrajectoryGimbal(through: target)
+                                    throw ControlError.gimbalPosition
+                                }
+                            }
+                        }
+                    }
+
+                    try await Task.sleep(for: .milliseconds(250))
+                }
+            } catch is CancellationError {
+                if self.session === target, self.connected {
+                    await self.haltTrajectoryGimbal(through: target)
+                }
+            } catch {
+                if self.session === target, self.connected {
+                    await self.haltTrajectoryGimbal(through: target)
+                }
+                guard self.session === target else { return }
+                AppLog.error(error, context: "equatorial.track")
+                self.showNotice(error.localizedDescription, isError: true, seconds: 3.5)
+            }
+        }
+    }
+
+    func stopEquatorialTracking(showNoticeOnStop: Bool = true) {
+        let wasRunning = equatorialTracking || equatorialStarting
+        let activeSession = session
+        equatorialTask?.cancel()
+        equatorialTask = nil
+        equatorialStarting = false
+        if equatorialTracking {
+            equatorialTracking = false
+            equatorialStatus = nil
+            equatorialLatestTarget = nil
+            equatorialPendingRate = nil
+            equatorialExternalMoveInProgress = false
+            onActivityRelevantChange?()
+        }
+        if let activeSession, connected {
+            Task { @MainActor [weak self] in
+                await self?.haltTrajectoryGimbal(through: activeSession)
+            }
+        }
+        if wasRunning, showNoticeOnStop {
+            showNotice(String(localized: "equatorial.notice.stopped"))
+        }
+    }
+
+    /// 连续拍摄（星空堆栈）每帧开拍前把最新赤道仪目标角度立刻发给云台。
+    private func alignEquatorialBeforeStill(through target: LunaCameraSession) async {
+        guard equatorialTracking, !motion.isHeld, let position = equatorialLatestTarget else { return }
+        _ = await sendTrajectoryAngle(position, through: target, retries: 1)
+    }
+
+    /// 回读连续两次几乎不变的云台角度；录像或空闲时均可读取，不要求停录。
+    private func readSettledEquatorialAngle(through target: LunaCameraSession, cameraID: UUID) async throws -> ConsoleGimbalPosition {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(3))
+        var last = try await LunaGimbalAngle(
+            response: target.control(LunaProtocol.gimbalGetAngleRequest(), timeout: .seconds(2))
+        )
+        repeat {
+            try await Task.sleep(for: .milliseconds(140))
+            try validate(target)
+            let current = try await LunaGimbalAngle(
+                response: target.control(LunaProtocol.gimbalGetAngleRequest(), timeout: .seconds(2))
+            )
+            let yawDiff = abs((Double(current.yaw) - Double(last.yaw)).remainder(dividingBy: 360))
+            let pitchDiff = abs(Double(current.pitch) - Double(last.pitch))
+            if yawDiff <= 0.2, pitchDiff <= 0.2 {
+                guard let position = ConsoleGimbalPosition(
+                    cameraID: cameraID, yaw: Double(current.yaw), pitch: Double(current.pitch)
+                ) else {
+                    throw ControlError.gimbalPositionUnavailable
+                }
+                return position
+            }
+            last = current
+        } while clock.now < deadline
+        throw ControlError.gimbalPosition
     }
 }

@@ -50,6 +50,11 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
                 summaryRow
             }
             timeline
+            if camera.equatorialTracking || camera.equatorialStarting {
+                Text("equatorial.trajectoryConflict")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
             if camera.connected, !plan.points.isEmpty, !matchesCamera {
                 Text("trajectory.otherCamera")
                     .font(.caption)

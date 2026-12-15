@@ -250,6 +250,37 @@ final class ConsoleNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testFeaturesExposesEquatorialMountCalibrationWorkflow() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + seenAnnouncement
+        app.launch()
+        closeConnectionDrawer(in: app)
+
+        let featuresTab = app.tabBars.buttons["功能"]
+        XCTAssertTrue(featuresTab.waitForExistence(timeout: 8))
+        featuresTab.tap()
+
+        let equatorialEntry = app.buttons["features.equatorial"]
+        XCTAssertTrue(equatorialEntry.waitForExistence(timeout: 5))
+        equatorialEntry.tap()
+
+        XCTAssertTrue(app.navigationBars["赤道仪"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["equatorial.drawer.close"].exists)
+        XCTAssertTrue(app.buttons["equatorial.reticle.toggle"].exists)
+        XCTAssertTrue(app.buttons["equatorial.method.directPole"].exists)
+        let cardinalButton = app.buttons["equatorial.method.cardinal"]
+        XCTAssertTrue(cardinalButton.exists)
+        cardinalButton.tap()
+        XCTAssertTrue(app.buttons["equatorial.latitude.open"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["equatorial.calibrate.confirm"].exists)
+
+        // 关闭赤道仪抽屉后回到功能页，且拍摄页仍保留常规快门能力。
+        app.buttons["equatorial.drawer.close"].tap()
+        XCTAssertTrue(app.buttons["equatorial.drawer.close"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(equatorialEntry.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     private func closeConnectionDrawer(in app: XCUIApplication) {
         let close = app.buttons["connection.close"]
         XCTAssertTrue(close.waitForExistence(timeout: 8))

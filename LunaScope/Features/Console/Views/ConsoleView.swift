@@ -169,12 +169,12 @@ struct ConsoleView: View {
     private func trajectoryLayout(in size: CGSize, landscape: Bool) -> some View {
         let contentWidth = max(1, size.width - 2 * Layout.spacing)
         let contentHeight = max(1, size.height - 2 * Layout.spacing)
+        let showsZoom = camera.shootingMode == .timelapse && camera.zoomLimits?.offersChoice == true
         if landscape {
             let availableWidth = max(1, contentWidth - Layout.spacing)
             let preferredSidebarWidth = min(Layout.maximumSidebarWidth, max(Layout.controlsWidth, availableWidth * 0.44))
             let sidebarWidth = min(availableWidth * 0.52, preferredSidebarWidth)
             let previewWidth = max(1, availableWidth - sidebarWidth)
-            let showsZoom = camera.shootingMode == .timelapse && camera.zoomLimits?.offersChoice == true
             let zoomBand = showsZoom ? ConsoleZoomControls.barHeight + Layout.spacing : 0
             let previewMaxHeight = max(1, contentHeight - zoomBand)
             let stage = AVMakeRect(
@@ -216,7 +216,7 @@ struct ConsoleView: View {
                     flexibleViewfinder(maxWidth: contentWidth)
                         .frame(maxWidth: .infinity)
                         .frame(height: viewfinderHeight)
-                    if camera.shootingMode == .timelapse, let limits = camera.zoomLimits, limits.offersChoice {
+                    if showsZoom, let limits = camera.zoomLimits {
                         ConsoleZoomControls(camera: camera, limits: limits, gestureActive: $isAdjustingZoom)
                     }
                     TrajectoryTimeline(camera: camera, isAdjustingZoom: isAdjustingZoom) {
@@ -1003,6 +1003,7 @@ struct ConsoleView: View {
             modes: camera.cameraProfile?.captureModes ?? [],
             shootingMode: camera.shootingMode,
             continuousPhoto: camera.continuousPhoto,
+            equatorialTracking: camera.equatorialTracking,
             enabled: camera.canEditShootingSettings && !camera.continuousShooting,
             modeLabel: camera.modeLabel,
             setMode: camera.setMode,
@@ -1124,7 +1125,7 @@ struct ConsoleView: View {
         GimbalPositionMenu(
             enabled: camera.canRememberGimbal,
             canRestore: camera.savedGimbalForCamera != nil && !camera.continuousShooting,
-            showsContinuousReturn: camera.continuousPhoto,
+            showsContinuousReturn: camera.continuousPhoto && !camera.equatorialTracking,
             continuousReturn: camera.continuousGimbalReturn,
             buttonHeight: Layout.gimbalButton,
             setContinuousReturn: camera.setContinuousGimbalReturn,
@@ -1220,6 +1221,7 @@ private struct ShootingModeMenu: View, Equatable {
     let modes: [ConsoleCaptureMode]
     let shootingMode: LunaShootingMode?
     let continuousPhoto: Bool
+    let equatorialTracking: Bool
     let enabled: Bool
     let modeLabel: String
     let setMode: (LunaShootingMode) -> Void
@@ -1227,7 +1229,9 @@ private struct ShootingModeMenu: View, Equatable {
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.modes == rhs.modes && lhs.shootingMode == rhs.shootingMode
-            && lhs.continuousPhoto == rhs.continuousPhoto && lhs.enabled == rhs.enabled
+            && lhs.continuousPhoto == rhs.continuousPhoto
+            && lhs.equatorialTracking == rhs.equatorialTracking
+            && lhs.enabled == rhs.enabled
             && lhs.modeLabel == rhs.modeLabel
     }
 
@@ -1266,6 +1270,7 @@ private struct ShootingModeMenu: View, Equatable {
         Button { setMode(mode) } label: {
             menuChoice(mode.label, selected: shootingMode == mode && !continuousPhoto)
         }
+        .disabled(equatorialTracking && mode == .pano)
     }
 }
 
@@ -1382,10 +1387,16 @@ struct PreviewSurface: UIViewRepresentable {
         view.retire()
     }
 
-    /// 图传层的宿主视图。同一图层只归最新创建的宿主；退场中的旧宿主不能把它抢回去。
+    /// 图传层的宿主视图。同一图层只归最新创建的宿主；抽屉关闭退场时立即交回仍在窗口里的上一个宿主。
     final class Surface: UIView {
+        private struct WeakSurface {
+            weak var value: Surface?
+        }
+
         /// 每个图传层当前的宿主。
         private static let owners = NSMapTable<AVSampleBufferDisplayLayer, Surface>.weakToWeakObjects()
+        /// 按挂入顺序保存活跃宿主，抽屉退场时可直接把图层交回底下的取景宿主。
+        private static var mountedSurfaces: [WeakSurface] = []
         private weak var displayLayer: AVSampleBufferDisplayLayer?
         weak var pictureInPicture: ConsolePictureInPicture?
 
@@ -1393,22 +1404,39 @@ struct PreviewSurface: UIViewRepresentable {
         func claim(_ display: AVSampleBufferDisplayLayer) {
             Self.owners.setObject(self, forKey: display)
             displayLayer = display
+            registerMounted()
             mount()
         }
 
         /// 只在没人持有、或原宿主已离开窗口时接管，避免和新宿主互抢。
         func attach(_ display: AVSampleBufferDisplayLayer) {
             displayLayer = display
+            if window != nil { registerMounted() }
             let owner = Self.owners.object(forKey: display)
             guard owner === self || owner == nil || owner?.window == nil else { return }
             Self.owners.setObject(self, forKey: display)
             mount()
         }
 
-        /// 宿主销毁时交出所有权，留下的宿主在下次布局时接回。
+        /// 宿主销毁时交出所有权，并立刻交回仍在窗口里的上一个宿主。
         func retire() {
+            Self.mountedSurfaces.removeAll { $0.value == nil || $0.value === self }
             guard let displayLayer, Self.owners.object(forKey: displayLayer) === self else { return }
             Self.owners.removeObject(forKey: displayLayer)
+            if displayLayer.superlayer === layer {
+                displayLayer.removeFromSuperlayer()
+            }
+            if let fallback = Self.mountedSurfaces.reversed().compactMap(\.value).first(where: {
+                $0.window != nil && $0.displayLayer === displayLayer
+            }) {
+                fallback.claim(displayLayer)
+                fallback.applyDisplayFrame()
+            }
+        }
+
+        private func registerMounted() {
+            Self.mountedSurfaces.removeAll { $0.value == nil || $0.value === self }
+            Self.mountedSurfaces.append(WeakSurface(value: self))
         }
 
         private func mount() {

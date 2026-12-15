@@ -16,6 +16,8 @@
 
 "activity.camera.trajectory" = "Motion timelapse in progress…";
 
+"activity.camera.equatorial" = "Equatorial tracking active…";
+
 "activity.camera.saving %@ %@" = "Saving to Photos %1$@/%2$@";
 
 "activity.camera.savingNow" = "Saving";
@@ -787,3 +789,60 @@
 "console.lapse.switchedToAuto" = "Switched to Auto";
 "console.lapse.duration" = "Shoot length";
 "console.lapse.untilStopped" = "Until stopped";
+
+"features.equatorial.title" = "Equatorial Mount";
+"features.equatorial.detail" = "Calibrate the polar axis and track celestial motion globally across shooting modes";
+"equatorial.pole.north" = "North Pole (Polaris)";
+"equatorial.pole.south" = "South Celestial Pole";
+"equatorial.hemisphere.north" = "North";
+"equatorial.hemisphere.south" = "South";
+"equatorial.facing.north" = "Facing North";
+"equatorial.facing.south" = "Facing South";
+"equatorial.facing.label" = "Lens Heading";
+"equatorial.latitude.label" = "Latitude";
+"equatorial.latitude.sheetTitle" = "Set Latitude";
+"equatorial.latitude.hemisphereSection" = "Hemisphere";
+"equatorial.latitude.degreeSection" = "Latitude Angle";
+"equatorial.latitude.footer" = "When Polaris is blocked or during daytime, place the tripod level, aim horizontally due North or due South, and set your latitude to compute the polar axis.";
+"equatorial.rate.sidereal" = "Sidereal 1× (Stars)";
+"equatorial.rate.halfSidereal" = "Landscape 0.5× (Starscape)";
+"equatorial.rate.lunar" = "Lunar Rate (Moon)";
+"equatorial.rate.solar" = "Solar Rate (Sun)";
+"equatorial.rate.sidereal.short" = "Star 1×";
+"equatorial.rate.halfSidereal.short" = "0.5×";
+"equatorial.rate.lunar.short" = "Moon";
+"equatorial.rate.solar.short" = "Sun";
+"equatorial.calibrate.stepTitle" = "Calibrate Polar Axis";
+"equatorial.method.directPole" = "Aim at Pole";
+"equatorial.method.cardinal" = "Heading + Lat";
+"equatorial.guide.directNorth" = "Use the joystick to center Polaris in the crosshair (zoom in for precision). Tripod leveling is not required.";
+"equatorial.guide.directSouth" = "Use the joystick to center the South Celestial Pole in the crosshair. Tripod leveling is not required.";
+"equatorial.guide.cardinal" = "Place the tripod level, aim the lens horizontally due North or due South, and choose your latitude.";
+"equatorial.calibrate.confirm" = "Lock Polar Axis";
+"equatorial.calibrate.connectFirst" = "Connect Camera to Calibrate";
+"equatorial.calibration.ready %@ %lld" = "%@ · Alt %lld°";
+"equatorial.calibration.goToPole" = "Go to Polar Axis";
+"equatorial.calibration.recalibrate" = "Recalibrate Polar Axis…";
+"equatorial.calibration.clear" = "Clear Calibration";
+"equatorial.clear.title" = "Clear Polar Calibration";
+"equatorial.clear.confirm" = "Clear";
+"equatorial.clear.message" = "You will need to recalibrate the polar axis before starting equatorial tracking again.";
+"equatorial.guide.readyToTrack" = "Frame target, then start";
+"equatorial.action.start" = "Start Tracking";
+"equatorial.action.stop" = "Stop Tracking";
+"equatorial.status.trackingBadge" = "Tracking";
+"equatorial.status.trackingTime %@" = "Tracking · %@";
+"equatorial.status.nudging" = "Reframing · Release to resume";
+"equatorial.remaining %@" = "~%@ left";
+"equatorial.remaining.unlimited" = "12h+ left";
+"equatorial.otherCamera" = "Saved calibration belongs to another camera. Please recalibrate.";
+"equatorial.reticle.show" = "Show crosshair";
+"equatorial.reticle.hide" = "Hide crosshair";
+"equatorial.notice.calibrated" = "Polar axis calibrated. Frame any target and start tracking.";
+"equatorial.notice.atPole" = "Moved to calibrated polar axis";
+"equatorial.notice.stopped" = "Equatorial tracking stopped";
+"equatorial.error.axisLimit" = "Gimbal limit reached. Equatorial tracking stopped.";
+"equatorial.error.panoNotSupported" = "Panorama mode drives the gimbal on its own. Switch to a photo or video mode first.";
+"equatorial.floatingBall.label" = "Equatorial tracking active, tap to open drawer";
+"equatorial.guide.globalShooting" = "Close drawer to shoot in any mode. Tap the floating ball anytime to return.";
+"equatorial.trajectoryConflict" = "Equatorial tracking is active. Tap the floating ball to stop it before running motion timelapse.";
