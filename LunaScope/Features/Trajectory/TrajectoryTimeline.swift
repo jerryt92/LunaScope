@@ -138,7 +138,7 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Palette.secondary)
                         .frame(width: 28, height: 28)
-                        .glassEffect(.regular.interactive(), in: .circle)
+                        .adaptiveGlass(in: Circle(), interactive: true)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -159,7 +159,7 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
                                 .foregroundStyle(Palette.secondary)
                                 .padding(.horizontal, 14)
                                 .frame(height: 38)
-                                .glassEffect(.regular, in: .capsule)
+                                .adaptiveGlass(in: Capsule())
                         } else {
                             ForEach(Array(plan.points.enumerated()), id: \.element.id) { index, point in
                                 if index > 0 {
@@ -304,7 +304,7 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
                         .allowsHitTesting(false)
                     }
                 }
-                .glassEffect(.regular.tint(TrajectoryTint.timing.opacity(0.18)).interactive(), in: .capsule)
+                .adaptiveGlass(in: Capsule(), tint: TrajectoryTint.timing.opacity(0.18), interactive: true)
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -340,7 +340,7 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
             }
             .foregroundStyle(enabled ? Palette.accent : Palette.secondary)
             .frame(width: 42, height: 42)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .adaptiveGlass(in: Circle(), interactive: true)
             .contentShape(Circle())
             .opacity(enabled ? 1 : 0.5)
         }
@@ -367,7 +367,7 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, minHeight: 40)
                 }
-                .buttonStyle(.glassProminent)
+                .adaptiveGlassButtonStyle(prominent: true)
                 .tint(.red)
                 .disabled(stopRequested)
                 .accessibilityIdentifier("trajectory.stop")
@@ -383,7 +383,7 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
                     .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity, minHeight: 56)
             }
-            .buttonStyle(.glassProminent)
+            .adaptiveGlassButtonStyle(prominent: true)
             .tint(.red)
             .disabled(!camera.canSet(.recording))
             .accessibilityIdentifier("trajectory.stopCameraRecording")
@@ -399,7 +399,7 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, minHeight: 42)
                 }
-                .buttonStyle(.glass)
+                .adaptiveGlassButtonStyle()
                 .disabled(!canRun)
                 .accessibilityIdentifier("trajectory.preview")
 
@@ -412,7 +412,7 @@ struct TrajectoryTimeline<GimbalControls: View>: View {
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, minHeight: 42)
                 }
-                .buttonStyle(.glassProminent)
+                .adaptiveGlassButtonStyle(prominent: true)
                 .tint(Palette.accent)
                 .disabled(!canStart)
                 .accessibilityIdentifier("trajectory.start")
@@ -675,7 +675,7 @@ private struct TrajectoryKeyframeMenu: View, Equatable {
             .font(.subheadline.weight(.bold).monospacedDigit())
             .foregroundStyle(active ? Color.black : .white)
             .frame(width: 42, height: 42)
-            .glassEffect(.regular.tint(TrajectoryTint.keyframe.opacity(tintOpacity)).interactive(), in: .circle)
+            .adaptiveGlass(in: Circle(), tint: TrajectoryTint.keyframe.opacity(tintOpacity), interactive: true)
             .contentShape(Circle())
 
         if working {

@@ -26,6 +26,7 @@ final class ConnectionActivityCoordinator {
     private var lastPresented: Presentation?
     private var worker: Task<Void, Never>?
     private var didCleanUp = false
+    private var isTransientPrompt = false
 
     func submit(_ presentation: Presentation?) {
         self.presentation = presentation
@@ -52,14 +53,16 @@ final class ConnectionActivityCoordinator {
             let previous = activity
             activity = nil
             lastPresented = nil
+            isTransientPrompt = false
             await previous?.end(nil, dismissalPolicy: .immediate)
             return
         }
         guard requested != lastPresented else { return }
         let prompting = requested.transferResult != nil && requested.transferResult != lastPresented?.transferResult
         // 完成提示结束时先关掉那条短暂活动，再恢复普通连接活动。
-        if !prompting, lastPresented?.transferResult != nil, let activity {
+        if !prompting, isTransientPrompt, let activity {
             self.activity = nil
+            isTransientPrompt = false
             await activity.end(nil, dismissalPolicy: .immediate)
         }
         let state = CameraConnectionActivity.ContentState(
@@ -101,21 +104,35 @@ final class ConnectionActivityCoordinator {
     ) async -> Bool {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
         let previous = activity
-        do {
-            let prompted = try ConnectionActivity.request(
-                attributes: .init(), content: content, pushType: nil,
-                style: .transient, alertConfiguration: alert, start: .now)
-            activity = prompted
-            if let previous, previous.id != prompted.id {
-                await previous.end(nil, dismissalPolicy: .immediate)
+        if #available(iOS 26.0, *) {
+            do {
+                let prompted = try ConnectionActivity.request(
+                    attributes: .init(), content: content, pushType: nil,
+                    style: .transient, alertConfiguration: alert, start: .now)
+                activity = prompted
+                isTransientPrompt = true
+                if let previous, previous.id != prompted.id {
+                    await previous.end(nil, dismissalPolicy: .immediate)
+                }
+                return true
+            } catch {
+                AppLog.error(error, context: "connection.activity.prompt")
             }
-            return true
-        } catch {
-            AppLog.error(error, context: "connection.activity.prompt")
-            guard let previous else { return false }
+        }
+        isTransientPrompt = false
+        if let previous {
             await previous.update(content, alertConfiguration: alert)
             activity = previous
             return true
+        }
+        do {
+            let started = try ConnectionActivity.request(attributes: .init(), content: content, pushType: nil)
+            activity = started
+            await started.update(content, alertConfiguration: alert)
+            return true
+        } catch {
+            AppLog.error(error, context: "connection.activity.prompt")
+            return false
         }
     }
 

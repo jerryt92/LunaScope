@@ -510,47 +510,22 @@ private struct ExposureRuler: View {
     let apply: (Int) -> Void
     @State private var center: Int?
     @State private var scrollingByTouch = false
+    @State private var programmaticCenter: Int?
+    @State private var settleTask: Task<Void, Never>?
     @ScaledMetric(relativeTo: .footnote) private var cellWidth: CGFloat = 74
     @ScaledMetric(relativeTo: .footnote) private var rulerHeight: CGFloat = 84
 
     var body: some View {
         GeometryReader { geometry in
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 0) {
-                    ForEach(labels.indices, id: \.self) { index in
-                        Button { choose(index) } label: {
-                            VStack(spacing: 6) {
-                                Text(labels[index])
-                                    .font(.footnote.weight(index == center ? .bold : .regular).monospacedDigit())
-                                    .foregroundStyle(index == center ? .white : Palette.secondary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
-                                tick(highlighted: index == center && (selection != nil || scrollingByTouch))
-                            }
-                            .frame(width: cellWidth)
-                            .frame(maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .scrollTargetLayout()
-            }
-            .scrollIndicators(.hidden)
-            .contentMargins(.horizontal, max(0, (geometry.size.width - cellWidth) / 2), for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned(anchor: .center))
-            .scrollPosition(id: $center, anchor: .center)
-            .onScrollPhaseChange { _, phase in
-                if phase == .interacting { scrollingByTouch = true }
-                if phase == .idle, scrollingByTouch {
-                    scrollingByTouch = false
-                    if let center, selection != center { apply(center) }
-                }
-            }
+            rulerScrollView(width: geometry.size.width)
         }
         .frame(height: rulerHeight)
         .onChange(of: selection, initial: true) {
-            if !scrollingByTouch { center = selection ?? labels.indices.first }
+            if !scrollingByTouch { syncCenterProgrammatically(to: selection ?? labels.indices.first) }
+        }
+        .onDisappear {
+            settleTask?.cancel()
+            settleTask = nil
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(title))
@@ -564,6 +539,86 @@ private struct ExposureRuler: View {
                 if labels.indices.contains(index - 1) { choose(index - 1) }
             @unknown default: break
             }
+        }
+    }
+
+    @ViewBuilder
+    private func rulerScrollView(width: CGFloat) -> some View {
+        let base = ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(labels.indices, id: \.self) { index in
+                    Button { choose(index) } label: {
+                        VStack(spacing: 6) {
+                            Text(labels[index])
+                                .font(.footnote.weight(index == center ? .bold : .regular).monospacedDigit())
+                                .foregroundStyle(index == center ? .white : Palette.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                            tick(highlighted: index == center && (selection != nil || scrollingByTouch))
+                        }
+                        .frame(width: cellWidth)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollIndicators(.hidden)
+        .contentMargins(.horizontal, max(0, (width - cellWidth) / 2), for: .scrollContent)
+        .scrollPosition(id: $center, anchor: .center)
+
+        if #available(iOS 26.0, *) {
+            base
+                .scrollTargetBehavior(.viewAligned(anchor: .center))
+                .onScrollPhaseChange { _, phase in
+                    handleScrollPhaseChange(phase)
+                }
+        } else if #available(iOS 18.0, *) {
+            base
+                .scrollTargetBehavior(.viewAligned)
+                .onScrollPhaseChange { _, phase in
+                    handleScrollPhaseChange(phase)
+                }
+        } else {
+            base
+                .scrollTargetBehavior(.viewAligned)
+                .onChange(of: center) { _, next in
+                    handleCenterChangeOnIOS17(next)
+                }
+        }
+    }
+
+    @available(iOS 18.0, *)
+    private func handleScrollPhaseChange(_ phase: ScrollPhase) {
+        if phase == .interacting { scrollingByTouch = true }
+        if phase == .idle, scrollingByTouch {
+            scrollingByTouch = false
+            if let center, selection != center { apply(center) }
+        }
+    }
+
+    private func syncCenterProgrammatically(to target: Int?) {
+        if center != target {
+            programmaticCenter = target
+            center = target
+        }
+    }
+
+    private func handleCenterChangeOnIOS17(_ next: Int?) {
+        if let target = programmaticCenter, next == target {
+            programmaticCenter = nil
+            return
+        }
+        programmaticCenter = nil
+        scrollingByTouch = true
+        settleTask?.cancel()
+        settleTask = Task {
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            scrollingByTouch = false
+            settleTask = nil
+            if let center, selection != center { apply(center) }
         }
     }
 
@@ -586,7 +641,12 @@ private struct ExposureRuler: View {
     }
 
     private func choose(_ index: Int) {
-        withAnimation(.snappy(duration: 0.23)) { center = index }
+        settleTask?.cancel()
+        settleTask = nil
+        scrollingByTouch = false
+        withAnimation(.snappy(duration: 0.23)) {
+            syncCenterProgrammatically(to: index)
+        }
         if selection != index { apply(index) }
     }
 }

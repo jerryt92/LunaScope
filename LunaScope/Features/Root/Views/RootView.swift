@@ -45,7 +45,7 @@ struct RootView: View {
                 .tabItem { Label("tab.settings", systemImage: "gearshape") }
                 .tag(RootTab.settings)
         }
-        .tabViewStyle(.tabBarOnly)
+        .tabBarOnlyIfAvailable()
         // iPad 也使用底部页签，每页仍按窗口的实际宽度布局。
         .environment(\.horizontalSizeClass, .compact)
         .sheet(item: $sheet, onDismiss: showConnectionForShootingEntryIfNeeded) { presentation in
@@ -120,3 +120,14 @@ struct RootView: View {
 }
 
 #Preview { RootView(camera: CameraController()) }
+
+private extension View {
+    @ViewBuilder
+    func tabBarOnlyIfAvailable() -> some View {
+        if #available(iOS 18.0, *) {
+            tabViewStyle(.tabBarOnly)
+        } else {
+            self
+        }
+    }
+}
