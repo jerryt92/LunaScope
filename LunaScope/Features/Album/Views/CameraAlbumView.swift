@@ -95,7 +95,7 @@ struct CameraAlbumView: View {
                                 .font(.footnote.weight(.semibold))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
-                                .glassEffect(.regular, in: .capsule)
+                                .adaptiveGlass(in: Capsule())
                                 .accessibilityIdentifier("album.deleting.media")
                         }
                         if model.transferring {
@@ -105,7 +105,7 @@ struct CameraAlbumView: View {
                                 .font(.footnote.weight(.semibold))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
-                                .glassEffect(.regular, in: .capsule)
+                                .adaptiveGlass(in: Capsule())
                                 .accessibilityIdentifier("album.saving.media")
                         }
                         if let notice = model.notice { feedback(notice) }
@@ -237,7 +237,7 @@ struct CameraAlbumView: View {
                 }
             }
             .frame(width: floatingSize, height: floatingSize)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .adaptiveGlass(in: Circle(), interactive: true)
         }
         .buttonStyle(.plain)
         .disabled(model.transferring || model.deleting || model.selection.isEmpty || !model.opened)
@@ -260,7 +260,7 @@ struct CameraAlbumView: View {
                 }
             }
             .frame(width: floatingSize, height: floatingSize)
-            .glassEffect(.regular.tint(.red).interactive(), in: .circle)
+            .adaptiveGlass(in: Circle(), tint: .red, interactive: true)
         }
         .buttonStyle(.plain)
         .disabled(model.deleting || model.transferring || model.selection.isEmpty || !model.opened)
@@ -280,6 +280,6 @@ struct CameraAlbumView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: .rect(cornerRadius: 14))
+        .adaptiveGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

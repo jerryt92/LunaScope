@@ -53,10 +53,10 @@ struct ConsoleView: View {
                         .padding(Layout.spacing)
                 }
             }
-            .toolbarVisibility(trajectory ? .automatic : .hidden, for: .navigationBar)
+            .adaptiveToolbarVisibility(trajectory ? .automatic : .hidden, for: .navigationBar)
             .navigationBarBackButtonHidden(trajectory && camera.trajectoryActive)
         }
-        .toolbarVisibility(fullScreen || trajectory ? .hidden : .automatic, for: .tabBar)
+        .adaptiveToolbarVisibility(fullScreen || trajectory ? .hidden : .automatic, for: .tabBar)
         .task(id: trajectoryModeTrigger) {
             if trajectory, camera.connected, camera.shootingMode != .timelapse, camera.canEditShootingSettings {
                 camera.setMode(.timelapse)
@@ -830,7 +830,7 @@ struct ConsoleView: View {
                 .monospacedDigit()
                 .foregroundStyle(normalSpeed ? Palette.accent : Color.white)
                 .frame(width: Layout.timeShiftSpeedDiameter, height: Layout.timeShiftSpeedDiameter)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .adaptiveGlass(in: Circle(), interactive: true)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -865,7 +865,7 @@ struct ConsoleView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .buttonStyle(.glassProminent)
+        .adaptiveGlassButtonStyle(prominent: true)
         .tint(photo ? Palette.accent : (camera.recording ? .red : Palette.accent))
         .controlSize(.large)
         .disabled(photo ? !camera.canTakePhoto : !camera.canSet(.recording) || !recordStateKnown)

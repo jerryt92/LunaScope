@@ -6,7 +6,7 @@
 
 - `App/` 装配工作区，`LunaScope/Features/` 按特性组织业务，`LunaScope/Infrastructure/` 提供跨特性支持，`LunaScope/Resources/` 保存资源，`Config/` 保存工程配置。
 - 底部页签从左至右为相机连接、拍摄、相册、设置。首次打开进入相机连接；连接成功后自动进入拍摄页，随后恢复当前窗口的页签。
-- App 使用 Swift 5 语言模式，主工程的部署目标为 iOS 27。
+- App 使用 Swift 5 语言模式，主工程的部署目标为 iOS 17。
 - App 全局使用深色模式：根部统一 `preferredColorScheme(.dark)`，Info.plist 以 `UIUserInterfaceStyle` 固定 Dark，页面不再单独声明配色。
 - 英语为开发语言，支持英语和简体中文。用户文案统一放在 `LunaScope/Resources/<lang>.lproj/Localizable.strings`（一种语言一个文件；Widget 通过符号链接共用），用途说明放在同目录的 `InfoPlist.strings`。关键控制使用稳定的无障碍标识。
 

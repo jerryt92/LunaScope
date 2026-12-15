@@ -115,7 +115,7 @@ struct CameraAlbumPreview: View {
                     .minimumScaleFactor(0.72)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .glassEffect(.regular, in: .capsule)
+                    .adaptiveGlass(in: Capsule())
                     .padding(.horizontal, 64)
                     .padding(.top, 20)
                     .allowsHitTesting(false)
@@ -127,7 +127,7 @@ struct CameraAlbumPreview: View {
                         .font(.system(size: 15, weight: .semibold))
                         .frame(width: 28, height: 28)
                 }
-                .buttonStyle(.glass)
+                .adaptiveGlassButtonStyle()
                 .buttonBorderShape(.circle)
                 .accessibilityLabel(Text("common.close"))
                 .accessibilityIdentifier("album.preview.close")
@@ -161,14 +161,14 @@ struct CameraAlbumPreview: View {
                     .font(.footnote.weight(.semibold))
             }
             .padding(16)
-            .glassEffect(.regular, in: .rect(cornerRadius: 18))
+            .adaptiveGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .allowsHitTesting(false)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("album.preview.busy")
         case .loading:
             ProgressView()
                 .padding(14)
-                .glassEffect(.regular, in: .circle)
+                .adaptiveGlass(in: Circle())
                 .allowsHitTesting(false)
                 .accessibilityLabel(Text("album.loading"))
         case .failed(let message):
@@ -180,7 +180,7 @@ struct CameraAlbumPreview: View {
                     .accessibilityIdentifier("album.preview.retry")
             }
             .padding(16)
-            .glassEffect(.regular, in: .rect(cornerRadius: 18))
+            .adaptiveGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .padding(.horizontal, 24)
         case .ready:
             EmptyView()
@@ -197,7 +197,7 @@ struct CameraAlbumPreview: View {
             if showsDeleteFeedback, model.deleting {
                 Text("album.deleting.media").font(.footnote.weight(.semibold))
                     .padding(10)
-                    .glassEffect(.regular, in: .capsule)
+                    .adaptiveGlass(in: Capsule())
                     .accessibilityIdentifier("album.deleting.media")
             }
             if showsSaveFeedback, model.transferring {
@@ -206,18 +206,18 @@ struct CameraAlbumPreview: View {
                     .multilineTextAlignment(.center)
                     .font(.footnote.weight(.semibold))
                     .padding(10)
-                    .glassEffect(.regular, in: .capsule)
+                    .adaptiveGlass(in: Capsule())
                     .accessibilityIdentifier("album.saving.media")
             }
             if showsDeleteFeedback, let notice = model.notice, notice.isError {
                 Text(notice.text).font(.footnote)
                     .padding(10)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 14))
+                    .adaptiveGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             if showsSaveFeedback, let notice = model.notice {
                 Text(notice.text).font(.footnote)
                     .padding(10)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 14))
+                    .adaptiveGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             Group {
                 if showsInfo {
@@ -300,7 +300,7 @@ struct CameraAlbumPreview: View {
             .multilineTextAlignment(.leading)
             .frame(maxWidth: 268, alignment: .leading)
             .padding(16)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+            .adaptiveGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
         }
         .buttonStyle(.plain)
         .accessibilityHint(Text("common.close"))
@@ -387,7 +387,7 @@ private extension View {
     func previewControl() -> some View {
         font(.system(size: 18, weight: .medium))
             .frame(width: 48, height: 48)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .adaptiveGlass(in: Circle(), interactive: true)
     }
 }
 

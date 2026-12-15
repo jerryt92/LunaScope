@@ -19,7 +19,6 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
     @ObservationIgnored var onAudioSessionReleased: (() -> Void)?
     @ObservationIgnored private let layer = AVSampleBufferDisplayLayer()
     @ObservationIgnored private let synchronizer = AVSampleBufferRenderSynchronizer()
-    @ObservationIgnored private var receiver: AVSampleBufferVideoRenderer.Receiver?
     @ObservationIgnored private lazy var frameRotation = PictureInPictureFrameRotation()
     @ObservationIgnored private var format: CMVideoFormatDescription?
     @ObservationIgnored private var rotationDegrees = 0
@@ -48,7 +47,7 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
         guard controller == nil else { return }
         layer.videoGravity = .resizeAspect
         synchronizer.delaysRateChangeUntilHasSufficientMediaData = false
-        receiver = synchronizer.sampleBufferReceiver(adding: layer.sampleBufferRenderer)
+        synchronizer.addRenderer(layer.sampleBufferRenderer)
         synchronizer.setRate(1, time: .zero)
         let source = AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: self)
         let controller = AVPictureInPictureController(contentSource: source)
@@ -72,51 +71,51 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
     func resetFrames() {
         frameTask?.cancel()
         hasFrame = false
-        guard format != nil, let receiver, flushTask == nil else { return }
+        guard format != nil, flushTask == nil else { return }
         format = nil
+        let renderer = layer.sampleBufferRenderer
         flushTask = Task { [weak self] in
-            await receiver.flush(removingDisplayedImage: true)
+            await withCheckedContinuation { continuation in
+                renderer.flush(removingDisplayedImage: true) {
+                    continuation.resume()
+                }
+            }
             self?.flushTask = nil
         }
     }
 
     func submit(_ buffer: CVPixelBuffer) {
         guard (isActive || isTransitioning), !isPaused, frameTask == nil, flushTask == nil,
-              let receiver else { return }
+              controller != nil else { return }
 
-        // 旋转和等待接收器共用一个在途帧，避免实时取景帧在画中画里积压。
+        let renderer = layer.sampleBufferRenderer
+        if renderer.requiresFlushToResumeDecoding || renderer.status == .failed {
+            renderer.flush()
+            hasFrame = false
+        }
+        guard renderer.isReadyForMoreMediaData else { return }
+
+        // 旋转和提交共用一个在途帧，避免实时取景帧在画中画里积压。
         let frame = PictureInPictureFrame(buffer: buffer)
         let degrees = rotationDegrees
         frameTask = Task { [weak self, frameRotation] in
             defer { self?.frameTask = nil }
             let prepared = degrees == 0 ? frame : await frameRotation.rotate(frame, degrees: degrees)
-            guard !Task.isCancelled, let prepared, let self,
-                  let sample = makeSample(prepared.buffer, receiver: receiver) else { return }
-            do {
-                let result = try await receiver.enqueue(sample)
-                guard !Task.isCancelled else { return }
-                switch result {
-                case .enqueued, .enqueuedWithDecodeFailures:
-                    hasFrame = true
-                    startWhenPossible()
-                case .cancelledDueToFlushRequiredToResume, .cancelledDueToError:
-                    receiver.flush()
-                    hasFrame = false
-                case .cancelledDueToFlush:
-                    break
-                @unknown default:
-                    break
-                }
-            } catch is CancellationError {
-                return
-            } catch {
-                AppLog.error(error, context: "console.preview.pip.enqueue")
+            guard !Task.isCancelled, let prepared, let self else { return }
+            let renderer = layer.sampleBufferRenderer
+            if renderer.requiresFlushToResumeDecoding || renderer.status == .failed {
+                renderer.flush()
+                hasFrame = false
             }
+            guard renderer.isReadyForMoreMediaData,
+                  let sample = makeSample(prepared.buffer, renderer: renderer) else { return }
+            renderer.enqueue(sample)
+            hasFrame = true
+            startWhenPossible()
         }
     }
 
-    private func makeSample(_ buffer: CVPixelBuffer, receiver: AVSampleBufferVideoRenderer.Receiver)
-        -> CMReadySampleBuffer<CMSampleBuffer.DynamicContent>? {
+    private func makeSample(_ buffer: CVPixelBuffer, renderer: AVSampleBufferVideoRenderer) -> CMSampleBuffer? {
         if format.map({ CMVideoFormatDescriptionMatchesImageBuffer($0, imageBuffer: buffer) }) != true {
             var next: CMVideoFormatDescription?
             guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer,
@@ -125,7 +124,7 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
             if let format {
                 let previous = CMVideoFormatDescriptionGetDimensions(format)
                 let current = CMVideoFormatDescriptionGetDimensions(next)
-                if previous.width != current.width || previous.height != current.height { receiver.flush() }
+                if previous.width != current.width || previous.height != current.height { renderer.flush() }
             }
             format = next
         }
@@ -136,7 +135,7 @@ final class ConsolePictureInPicture: NSObject, @preconcurrency AVPictureInPictur
         guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: buffer, formatDescription: format,
                                                        sampleTiming: &timing, sampleBufferOut: &sample) == noErr,
               let sample else { return nil }
-        return CMReadySampleBuffer(unsafeBuffer: sample)
+        return sample
     }
 
     func toggle() {

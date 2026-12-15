@@ -40,15 +40,8 @@ struct CameraAlbumVideoControls: View {
         _sliderValue = State(initialValue: state.progress)
     }
 
-    @ViewBuilder
     var body: some View {
-        if #available(iOS 26.0, *) {
-            controls.glassEffect(.regular, in: Capsule())
-        } else {
-            controls
-                .background(.ultraThinMaterial, in: Capsule())
-                .clipShape(Capsule())
-        }
+        controls.adaptiveGlass(in: Capsule())
     }
 
     private var controls: some View {
