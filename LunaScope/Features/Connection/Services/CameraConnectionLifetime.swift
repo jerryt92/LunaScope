@@ -48,7 +48,7 @@ final class CameraConnectionLifetime: ObservableObject {
     }
 
     func presentation(in phase: ScenePhase) -> ConnectionActivityCoordinator.Presentation? {
-        guard camera.selectedCamera != nil else { return nil }
+        guard camera.selectedCamera != nil, !camera.connectionDropped else { return nil }
         let capturing = camera.recording || camera.continuousShooting || camera.trajectoryRecording
         let transferring = camera.transferringMedia
         let status: CameraConnectionActivity.Status

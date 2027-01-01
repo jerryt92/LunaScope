@@ -6,7 +6,7 @@
 
 "NSCameraUsageDescription" = "相机权限用于显示接入 iPad 的外接 USB 相机或视频采集设备的实时画面。";
 
-"NSLocalNetworkUsageDescription" = "LunaScope 通过相机网络接收实时画面、发送控制指令和读取原片。";
+"NSLocalNetworkUsageDescription" = "LunaScope 通过本地网络接收相机实时画面、发送控制指令、读取原片，并测试你配置的局域网模型服务。";
 
 "NSLocationWhenInUseUsageDescription" = "LunaScope 使用位置权限读取当前 Wi-Fi 网络名称，以确认相机连接。";
 

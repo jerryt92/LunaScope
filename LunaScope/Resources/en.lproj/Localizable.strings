@@ -125,6 +125,7 @@
 "console.capture.continuousStart" = "Start continuous capture";
 
 "console.capture.continuousStop" = "Stop continuous capture";
+"console.capture.continuousStopping" = "Finishing current capture";
 
 "console.capture.photo" = "Take photo";
 
@@ -628,7 +629,7 @@
 
 "permissions.check.title" = "Permissions";
 
-"permissions.localNetwork.detail" = "Receives live view, sends controls, and reads original files on the camera network. iOS does not report this status until you tap Allow.";
+"permissions.localNetwork.detail" = "Enables camera live view, controls, original file access, and tests of local model servers you configure. iOS does not report this status until you tap Allow.";
 
 "permissions.localNetwork.title" = "Local Network";
 

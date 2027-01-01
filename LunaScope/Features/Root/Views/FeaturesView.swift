@@ -23,6 +23,7 @@ struct FeaturesView: View {
                     }
                 }
                 .accessibilityIdentifier("features.trajectoryDelay")
+
             }
             .navigationTitle("tab.features")
         }

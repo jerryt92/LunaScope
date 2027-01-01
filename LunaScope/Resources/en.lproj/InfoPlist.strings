@@ -6,7 +6,7 @@
 
 "NSCameraUsageDescription" = "Camera access is used to display live video from an external USB camera or capture device connected to your iPad.";
 
-"NSLocalNetworkUsageDescription" = "LunaScope uses the camera network for live view, controls, and original photos.";
+"NSLocalNetworkUsageDescription" = "LunaScope uses the local network for camera live view, controls, original photos, and testing model servers you configure.";
 
 "NSLocationWhenInUseUsageDescription" = "Location permission lets LunaScope read the name of your current Wi-Fi network to check your camera connection.";
 

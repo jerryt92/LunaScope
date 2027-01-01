@@ -125,6 +125,7 @@
 "console.capture.continuousStart" = "开始连续拍摄";
 
 "console.capture.continuousStop" = "停止连续拍摄";
+"console.capture.continuousStopping" = "正在完成当前拍摄";
 
 "console.capture.photo" = "拍照";
 
@@ -628,7 +629,7 @@
 
 "permissions.check.title" = "权限检查";
 
-"permissions.localNetwork.detail" = "用于在相机网络上接收实时画面、发送控制指令和读取原片。系统不提供现成的授权状态，点按允许后才会询问。";
+"permissions.localNetwork.detail" = "用于接收相机实时画面、发送控制指令、读取原片和测试你配置的局域网模型服务。系统不提供现成的授权状态，点按允许后才会询问。";
 
 "permissions.localNetwork.title" = "本地网络";
 

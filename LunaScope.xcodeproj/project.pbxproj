@@ -488,7 +488,7 @@
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "LunaScope uses Bluetooth to find and pair with Luna cameras.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used to display live video from an external USB camera or capture device connected to your iPad.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "LunaScope uses the camera network for live view, controls, and original photos.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "LunaScope uses the local network for camera live view, controls, original photos, and the camera network.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Location permission lets LunaScope read the name of your current Wi-Fi network to check your camera connection.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "LunaScope saves photos and videos you select from your camera to the Photos app.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "LunaScope uses photo library access to find or create the LunaScope album and save the photos and videos you select from your camera.";
@@ -545,7 +545,7 @@
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "LunaScope uses Bluetooth to find and pair with Luna cameras.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used to display live video from an external USB camera or capture device connected to your iPad.";
-				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "LunaScope uses the camera network for live view, controls, and original photos.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "LunaScope uses the local network for camera live view, controls, original photos, and the camera network.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Location permission lets LunaScope read the name of your current Wi-Fi network to check your camera connection.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "LunaScope saves photos and videos you select from your camera to the Photos app.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "LunaScope uses photo library access to find or create the LunaScope album and save the photos and videos you select from your camera.";

@@ -764,7 +764,7 @@ struct ConsoleView: View {
                     gimbalActions(compact: compact)
                 }
             }
-            .disabled(shootingPanelDisabled)
+            .disabled(shootingPanelDisabled && !camera.continuousShooting)
             if camera.photoAddDenied {
                 Button("permissions.action.settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
@@ -808,8 +808,11 @@ struct ConsoleView: View {
         return Button {
             camera.toggleContinuousCapture()
         } label: {
-            Label(running ? "console.capture.continuousStop" : "console.capture.continuousStart",
-                  systemImage: running ? "stop.fill" : "timer")
+            let title: LocalizedStringKey = camera.continuousStopping
+                ? "console.capture.continuousStopping" : running
+                ? "console.capture.continuousStop" : "console.capture.continuousStart"
+            let icon = camera.continuousStopping ? "hourglass" : running ? "stop.fill" : "timer"
+            Label(title, systemImage: icon)
                 .labelStyle(.iconOnly)
                 .font(.title2)
                 .foregroundStyle(.white)
@@ -818,6 +821,7 @@ struct ConsoleView: View {
         .buttonStyle(.plain)
         .frame(width: Layout.shutterAccessoryWidth, height: Layout.shutterHeight)
         .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .opacity(camera.continuousStopping ? 0.7 : 1)
         .accessibilityIdentifier("console.capture.continuous")
     }
 

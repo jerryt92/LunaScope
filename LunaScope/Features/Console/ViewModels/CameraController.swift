@@ -227,6 +227,8 @@ final class CameraController {
     /// App 侧连续拍摄：底层仍用单张照片模式。
     private(set) var continuousPhoto = false
     private(set) var continuousShooting = false
+    private var continuousStopRequested = false
+    private(set) var continuousStopping = false
     /// 轨迹延时预演或录制进行中；锁定控制台操作但不常驻「正在处理」遮罩。
     private(set) var trajectoryActive = false
     /// 轨迹延时正式拍摄进行中（不含预演），用于实时活动与后台保活。
@@ -972,9 +974,9 @@ final class CameraController {
     }
 
     func stopContinuousCapture() {
-        continuousGeneration = UUID()
-        continuousShooting = false
-        continuousReturnPosition = nil
+        guard continuousShooting else { return }
+        continuousStopRequested = true
+        continuousStopping = true
     }
 
     /// 拍照按钮可以按：没有在转圈，也没有被禁用。连拍间隔从这一刻起算。
@@ -988,6 +990,8 @@ final class CameraController {
         let generation = UUID()
         continuousGeneration = generation
         continuousShooting = true
+        continuousStopRequested = false
+        continuousStopping = false
         continuousReturnPosition = nil
         releaseGimbal()
         Task { @MainActor [weak self] in
@@ -999,6 +1003,7 @@ final class CameraController {
                 localBackground.end()
                 if self.continuousGeneration == generation {
                     self.continuousShooting = false
+                    self.continuousStopping = false
                     self.continuousReturnPosition = nil
                 }
             }
@@ -1009,11 +1014,11 @@ final class CameraController {
             while self.continuousGeneration == generation, self.continuousShooting {
                 if self.continuousLinkLost { break }
                 while self.continuousGeneration == generation, self.continuousShooting,
-                      !self.continuousLinkLost, !self.continuousShutterReady {
+                      !self.continuousStopRequested, !self.continuousLinkLost, !self.continuousShutterReady {
                     try? await Task.sleep(for: .milliseconds(200))
                 }
                 guard self.continuousGeneration == generation, self.continuousShooting,
-                      !self.continuousLinkLost else { break }
+                      !self.continuousStopRequested, !self.continuousLinkLost else { break }
                 if afterShot {
                     let readyAt = Date()
                     let next = ConsoleContinuousCapture.nextTrigger(
@@ -1038,6 +1043,7 @@ final class CameraController {
                 }
                 await self.fireContinuousStill()
                 afterShot = true
+                if self.continuousStopRequested { break }
             }
         }
     }
@@ -1647,6 +1653,7 @@ final class CameraController {
 
     func saveParameterSave(name: String) {
         guard canSaveParameterSave, let cameraProfile, var settings = parameters, let exposureControlMode else { return }
+        let uniqueName = uniqueParameterSaveName(name)
         // 连拍是 App 调度态，不在机身回读里，保存时显式写入。
         if settings.mode == .photo {
             settings.continuousPhoto = continuousPhoto
@@ -1668,11 +1675,24 @@ final class CameraController {
         }
         Task {
             do {
-                try await self.persistParameterSave(name: name, settings: settings, profile: cameraProfile)
+                try await self.persistParameterSave(name: uniqueName, settings: settings, profile: cameraProfile)
             } catch {
                 self.report(String(localized: "console.error.parameterSaveSave"), error: error)
             }
         }
+    }
+
+    /// 重名保存自动追加数字，从 2 开始递增，保留用户输入的原名称。
+    private func uniqueParameterSaveName(_ name: String) -> String {
+        let base = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized: (String) -> String = { $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current) }
+        let existing = Set(parameterSaveState.saves.map { normalized($0.name) })
+        guard existing.contains(normalized(base)) else { return base }
+        var index = 2
+        while existing.contains(normalized("\(base) \(index)")) {
+            index += 1
+        }
+        return "\(base) \(index)"
     }
 
     /// 落盘通用拍摄字段，不记录机型。文件写入不占主线程，避免第一次建文件时卡住界面。
